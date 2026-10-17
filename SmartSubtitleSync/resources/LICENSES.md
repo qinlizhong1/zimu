@@ -40,12 +40,12 @@
 | numpy | 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | METADATA `License-Expression` | 无限制 |
 | psutil | 7.2.2 | BSD-3-Clause | dist-info METADATA `License` | 无限制 |
 
-## 模型权重许可（T3 下载时核实）
+## 模型权重许可（T3 实读模型卡核实）
 
 | 模型 | 许可证 | 状态 |
 |---|---|---|
-| facebook/mms-cslr-common（或备选 MMS 对齐 checkpoint） | 预计 CC-BY-NC-4.0（**未验证**） | **待 Task 3 下载后读取模型卡核实**。若确为 NC：仅限非商业用途，须在 README 显著声明 |
-| faster-whisper 所用 Whisper 权重（openai/whisper 系） | MIT（OpenAI 模型卡自述，**未在本机核实**） | 首次下载时随 T3/T14 核实并回填 |
+| MahmoudAshraf/mms-300m-1130-forced-aligner（选定主引擎） | **cc-by-nc-4.0**（模型卡 frontmatter 实读，2026-10-18） | **已核实**。非商业限制成立：仅限非商业用途，README 已显著声明。首选 facebook/mms-cslr-common 实测 401 不可用，已弃 |
+| faster-whisper 所用 Whisper 权重（openai/whisper 系） | MIT（OpenAI 模型卡自述，**未在本机核实**） | 首次下载时随 T14 核实并回填 |
 
 ## 结论
 

@@ -1,6 +1,7 @@
 annotated-doc==0.0.5
 anyio==4.15.1
 av==19.0.1
+cffi==2.1.1
 click==8.5.0
 ctc-segmentation==1.7.5
 ctranslate2==4.8.3
@@ -28,6 +29,7 @@ packaging==26.3
 pluggy==1.7.0
 protobuf==7.36.2
 psutil==7.2.2
+pycparser==3.11
 pygments==2.21.0
 pyside6==6.12.0
 pyside6-addons==6.12.0
@@ -42,6 +44,7 @@ safetensors==0.8.0
 setuptools==84.0.0
 shellingham==1.5.4
 shiboken6==6.12.0
+soundfile==0.14.0
 sympy==1.14.0
 tokenizers==0.23.3
 torch==2.14.1

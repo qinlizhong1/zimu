@@ -7,3 +7,4 @@ ctc-segmentation>=1.7
 faster-whisper>=1.0
 PySide6>=6.7
 torchaudio>=2.4
+soundfile>=0.12
