@@ -18,7 +18,13 @@
   "aligner": {
     "primary": "mms_ctc",
     "local_retry_limit": 2,
-    "memory_budget_ratio": 0.5
+    "memory_budget_ratio": 0.5,
+    "anchor": {
+      "min_score": -1.5,
+      "min_speed": 0.5,
+      "max_speed": 12.0,
+      "max_gap_seconds": 30.0
+    }
   },
   "asr": {
     "model_size": "small",

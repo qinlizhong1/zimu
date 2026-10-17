@@ -184,43 +184,56 @@ class _RssSampler:
         self._thread.join()
 
 
-def _build_ground_truth(rom, inferencer: CtcInferencer):
+def _punct_ranges(rom, tok_start: int, tok_end: int) -> list[tuple[int, int]]:
+    """token 窗口内按标点（unmappable 单元）切分的 token range 列表。"""
+    ranges = []
+    s = tok_start
+    for u in rom.units:
+        b = u.next_start
+        if u.kind == "unmappable" and tok_start < b < tok_end:
+            ranges.append((s, b))
+            s = b
+    ranges.append((s, tok_end))
+    return ranges
+
+
+def _build_ground_truth(rom, inferencer: CtcInferencer,
+                        ranges: list[tuple[int, int]] | None = None):
     """罗马 token → ctc_segmentation 的字符级 ground truth。
 
     - token 展平为单字符状态（音节 "da" → 'd','a' 两状态）
     - 词表外字母（如 '.'、'-'）被过滤：不入 DP，token 时间由剩余字母决定；
       全部被滤的 token 得不到时间戳
-    - 标点（unmappable 单元）处分块，块间由 prepare_token_list 插 blank
-      状态吸收停顿
+    - 每个 range 一个"句"块，块间由 prepare_token_list 插 blank 状态
     返回 (utts, token_pos, n_states)：utts 喂 prepare_token_list；
-    token_pos[k] = token k 首末在册字母的 ground_truth 索引（无在册字母
-    则 None）；n_states 为 ground_truth 总长（含首尾标记）。
+    token_pos[k] = token k 首末在册字母的 ground_truth 索引（窗口外或无
+    在册字母则 None）；n_states 为 ground_truth 总长（含首尾标记与块间
+    blank）。布局：[-1, blank, L1, blank, L2, ..., blank]。
     """
     id_of = inferencer.char_id_map()
-    boundaries = {u.next_start for u in rom.units if u.kind == "unmappable"}
+    if ranges is None:
+        ranges = _punct_ranges(rom, 0, len(rom.tokens))
     utts: list[np.ndarray] = []
     token_pos: list[tuple[int, int] | None] = [None] * len(rom.tokens)
     gt = 2  # ground_truth 前缀 [-1, blank] 占据索引 0、1
-    cur: list[int] = []
-    for k, token in enumerate(rom.tokens):
-        if k in boundaries and cur:
+    for rs, re_ in ranges:
+        cur: list[int] = []
+        for k in range(rs, re_):
+            first = last = None
+            for ch in rom.tokens[k]:
+                idx = id_of.get(ch)
+                if idx is None:
+                    continue
+                cur.append(idx)
+                if first is None:
+                    first = gt
+                last = gt
+                gt += 1
+            token_pos[k] = (first, last) if first is not None else None
+        if cur:
             utts.append(np.array(cur, dtype=np.int64))
-            cur = []
-            gt += 1  # 块间 blank
-        first = last = None
-        for ch in token:
-            idx = id_of.get(ch)
-            if idx is None:
-                continue
-            cur.append(idx)
-            if first is None:
-                first = gt
-            last = gt
-            gt += 1
-        token_pos[k] = (first, last) if first is not None else None
-    if cur:
-        utts.append(np.array(cur, dtype=np.int64))
-    return utts, token_pos, gt + 1  # 末尾 blank
+            gt += 1  # 块间/末尾 blank
+    return utts, token_pos, gt
 
 
 def _unit_span(norm, unit, t0, t1, score) -> CharSpan:
@@ -233,6 +246,77 @@ def _unit_span(norm, unit, t0, t1, score) -> CharSpan:
                     raw_score=raw, method="mms_ctc")
 
 
+def _ctc_config(inferencer: CtcInferencer, fps: float):
+    from ctc_segmentation import CtcSegmentationParameters
+
+    config = CtcSegmentationParameters()
+    config.blank = inferencer.ctc_blank_id
+    config.index_duration = 1.0 / fps
+    config.char_list = inferencer._processor.tokenizer.convert_ids_to_tokens(
+        range(inferencer.vocab))
+    return config
+
+
+def _map_token_times(timings, char_probs, token_pos, n_states, fps,
+                     t_offset=0.0) -> list[tuple[float, float, float] | None]:
+    """DP 输出 → token 时间三元组 (t0, t1, avg_logprob)，t_offset 为窗口偏移。"""
+    out = []
+    n_frames = len(char_probs)
+    for pos in token_pos:
+        if pos is None:
+            out.append(None)
+            continue
+        first, last = pos
+        t0 = float(timings[first]) + t_offset
+        t1 = float(timings[min(last + 1, n_states - 1)]) + t_offset
+        f0 = min(int(round((t0 - t_offset) * fps)), n_frames - 1)
+        f1 = min(max(int(round((t1 - t_offset) * fps)), f0 + 1), n_frames)
+        out.append((t0, t1, float(char_probs[f0:f1].mean())))
+    return out
+
+
+def _align_token_window(lp, f_start: int, f_end: int, rom, ranges,
+                        inferencer: CtcInferencer, fps: float):
+    """帧窗口 [f_start, f_end) 内对 ranges 全精度 DP（整段与分段共用核心）。
+
+    返回 (token_times, n_states)：token_times 全 token 长度（窗口外 None），
+    时间已加回窗口偏移。窗口内无可对齐字符时 n_states=0。
+    """
+    from ctc_segmentation import ctc_segmentation, prepare_token_list
+
+    utts, token_pos, n_states = _build_ground_truth(rom, inferencer, ranges)
+    if not utts:
+        return [None] * len(rom.tokens), 0
+    config = _ctc_config(inferencer, fps)
+    gt_mat, _ = prepare_token_list(config, utts)
+    assert len(gt_mat) == n_states, "ground_truth 索引核算与库不一致"
+    timings, char_probs, _sl = ctc_segmentation(config, lp[f_start:f_end], gt_mat)
+    return _map_token_times(timings, char_probs, token_pos, n_states, fps,
+                            t_offset=f_start / fps), n_states
+
+
+def _spans_from_token_times(norm, rom, token_times,
+                            failed_tokens=frozenset()) -> list[CharSpan]:
+    """token 时间 → 原文 CharSpan（unmappable 单元输出无时间戳 span）。"""
+    spans: list[CharSpan] = []
+    for u in rom.units:
+        if u.kind == "unmappable" or u.next_start >= u.next_end:
+            spans.append(_unit_span(norm, u, None, None, None))
+            continue
+        got = [token_times[k] for k in range(u.next_start, u.next_end)
+               if token_times[k] is not None]
+        if got:
+            score = sum(g[2] for g in got) / len(got)
+            spans.append(_unit_span(norm, u, got[0][0], got[-1][1], score))
+        else:
+            span = _unit_span(norm, u, None, None, None)
+            if any(k in failed_tokens for k in range(u.next_start, u.next_end)):
+                span.needs_review = True
+                span.review_reason = "segment_align_failed"
+            spans.append(span)
+    return spans
+
+
 def align_whole(mm_path: Path, meta: dict, chain, cancel,
                 inferencer: CtcInferencer | None = None) -> list[CharSpan]:
     """整段 CTC 对齐：memmap lp → 单次 DP → token/单元时间 → 原文 CharSpan。
@@ -241,58 +325,17 @@ def align_whole(mm_path: Path, meta: dict, chain, cancel,
     token t0 = 首字符状态切换时刻，t1 = 末字符状态的下一状态时刻；
     分数 = 该 token 帧区间 char_probs 均值（未校准 log-prob）。
     """
-    from ctc_segmentation import (CtcSegmentationParameters, ctc_segmentation,
-                                  prepare_token_list)
-
     norm, rom = chain
     if cancel is not None and cancel.is_set():
         raise OperationCancelled()
     if inferencer is None:
         inferencer = CtcInferencer()
-
-    utts, token_pos, n_states = _build_ground_truth(rom, inferencer)
-    if not utts:  # 讲稿无可对齐字符：全部输出为无时间戳 span
-        return [_unit_span(norm, u, None, None, None) for u in rom.units]
-
-    config = CtcSegmentationParameters()
-    config.blank = inferencer.ctc_blank_id
-    config.index_duration = 1.0 / meta["fps"]
-    config.char_list = inferencer._processor.tokenizer.convert_ids_to_tokens(
-        range(inferencer.vocab))
-    gt_mat, _ = prepare_token_list(config, utts)
-    assert len(gt_mat) == n_states, "ground_truth 索引核算与库不一致"
-
     lp = np.memmap(mm_path, dtype=np.float32, mode="r",
                    shape=(meta["frames"], meta["vocab"]))
-    timings, char_probs, _state_list = ctc_segmentation(config, lp, gt_mat)
-
-    fps = meta["fps"]
-    n_frames = meta["frames"]
-    token_times: list[tuple[float, float, float] | None] = []
-    for pos in token_pos:
-        if pos is None:
-            token_times.append(None)
-            continue
-        first, last = pos
-        t0 = float(timings[first])
-        t1 = float(timings[min(last + 1, n_states - 1)])
-        f0 = min(int(round(t0 * fps)), n_frames - 1)
-        f1 = min(max(int(round(t1 * fps)), f0 + 1), n_frames)
-        token_times.append((t0, t1, float(char_probs[f0:f1].mean())))
-
-    spans: list[CharSpan] = []
-    for u in rom.units:
-        if u.kind == "unmappable" or u.next_start >= u.next_end:
-            spans.append(_unit_span(norm, u, None, None, None))
-            continue
-        got = [token_times[k] for k in range(u.next_start, u.next_end)
-               if token_times[k] is not None]
-        if not got:
-            spans.append(_unit_span(norm, u, None, None, None))
-        else:
-            score = sum(g[2] for g in got) / len(got)
-            spans.append(_unit_span(norm, u, got[0][0], got[-1][1], score))
-    return spans
+    token_times, _ = _align_token_window(
+        lp, 0, meta["frames"], rom,
+        _punct_ranges(rom, 0, len(rom.tokens)), inferencer, meta["fps"])
+    return _spans_from_token_times(norm, rom, token_times)
 
 
 def align_mms(wav: Path, chain, cancel,
@@ -315,16 +358,20 @@ def align_mms(wav: Path, chain, cancel,
         utts, _token_pos, n_states = _build_ground_truth(rom, inferencer)
         est_bytes = estimate_dp_memory(n_states, meta["frames"])
         route = decide_route(n_states, meta["frames"])
-        if route == "anchored":
-            raise NotImplementedError("锚点两段式对齐由 Task 13 提供")
 
         proc = psutil.Process()
         base_rss = proc.memory_info().rss
         with _RssSampler() as sampler:
-            spans = align_whole(mm_path, meta, chain, cancel,
-                                inferencer=inferencer)
+            if route == "anchored":
+                spans = align_anchored(mm_path, meta, chain, cancel, progress,
+                                       inferencer=inferencer)
+            else:
+                spans = align_whole(mm_path, meta, chain, cancel,
+                                    inferencer=inferencer)
         peak_delta = sampler.peak - base_rss
 
+        anchor_meta = {k: meta.pop(k) for k in list(meta)
+                       if k.startswith("anchor")}
         audio_dur = meta["frames"] / meta["fps"]
         qr = quality.evaluate(spans, len(norm.normalized), audio_dur,
                               "mms_ctc", cfg.quality_thresholds.mms)
@@ -339,8 +386,332 @@ def align_mms(wav: Path, chain, cancel,
                   "infer": {"frames": meta["frames"], "fps": meta["fps"],
                             "vocab": meta["vocab"],
                             "elapsed": meta["elapsed"],
-                            "params": meta["params"]}},
+                            "params": meta["params"]},
+                  **anchor_meta},
         )
     finally:
         if not cfg.output.get("keep_intermediates", False) and mm_path.exists():
             mm_path.unlink()
+
+
+# ---------------------------------------------------------------------------
+# 锚点两段式（长音频，spec §6.3 细则）
+# ---------------------------------------------------------------------------
+
+_SENTENCE_END = "。！？；"
+
+DEFAULT_ANCHOR_THRESHOLDS = {
+    "min_score": -1.5,
+    "min_speed": 0.5,
+    "max_speed": 12.0,
+    "max_gap_seconds": 30.0,
+}
+
+
+@dataclass
+class AnchorResult:
+    """粗对齐锚点：锚点句首 token 索引 + 音频区间 + 置信分数（未校准）。"""
+    token_idx: int
+    t0: float
+    t1: float
+    score: float
+
+
+@dataclass
+class Segment:
+    """对齐分段（锚点间隔）；记录字段对应 spec §6.3 细则 7。"""
+    segment_id: int
+    tok_range: tuple[int, int]
+    audio_range: tuple[float, float]
+    anchor_source: str
+    retries: int = 0
+    fail_reason: str | None = None
+
+
+def _sentence_ranges(norm) -> list[tuple[int, int]]:
+    """规范化文本按强标点（。！？；）切句，返回规范化字符区间。"""
+    text = norm.normalized
+    ranges = []
+    s = 0
+    for i, ch in enumerate(text):
+        if ch in _SENTENCE_END:
+            ranges.append((s, i + 1))
+            s = i + 1
+    if s < len(text):
+        ranges.append((s, len(text)))
+    return ranges
+
+
+def _sentence_token_ranges(norm, rom) -> list[tuple[int, int]]:
+    """句子 → token range（无可映射 token 的句子跳过）。"""
+    out = []
+    for s, e in _sentence_ranges(norm):
+        sp = rom.token_span_of_norm(s, e)
+        if sp is not None:
+            out.append(sp)
+    return out
+
+
+def select_anchor_sentences(norm, target_span_seconds: float = 180.0,
+                            chars_per_second: float = 3.5) -> list[int]:
+    """每隔约 target_span_seconds 预估语音取一句首（spec §6.3 细则 1）。
+
+    返回锚点句首的规范化偏移；语速假设 3.5 字/s（memory spike 实测口径）。
+    """
+    anchors: list[int] = []
+    acc = 0.0
+    for s, e in _sentence_ranges(norm):
+        if not anchors or acc >= target_span_seconds:
+            anchors.append(s)
+            acc = 0.0
+        acc += (e - s) / chars_per_second
+    return anchors
+
+
+def coarse_align_anchors(mm_path: Path, meta: dict, chain,
+                         anchor_tok_idx: list[int], cancel,
+                         inferencer: CtcInferencer | None = None
+                         ) -> list[AnchorResult]:
+    """稀疏锚点句对全音频粗对齐（锚点状态数小，DP 矩阵小）。"""
+    from ctc_segmentation import (ctc_segmentation, determine_utterance_segments,
+                                  prepare_token_list)
+
+    norm, rom = chain
+    if cancel is not None and cancel.is_set():
+        raise OperationCancelled()
+    if inferencer is None:
+        inferencer = CtcInferencer()
+    wanted = set(anchor_tok_idx)
+    ranges = [(ts, te) for ts, te in _sentence_token_ranges(norm, rom)
+              if ts in wanted]
+    if not ranges:
+        return []
+    utts, _token_pos, _n_states = _build_ground_truth(rom, inferencer, ranges)
+    config = _ctc_config(inferencer, meta["fps"])
+    gt_mat, utt_begin = prepare_token_list(config, utts)
+    lp = np.memmap(mm_path, dtype=np.float32, mode="r",
+                   shape=(meta["frames"], meta["vocab"]))
+    timings, char_probs, _sl = ctc_segmentation(config, lp, gt_mat)
+    texts = [rom.tokens[ts:te] for ts, te in ranges]
+    segments = determine_utterance_segments(config, utt_begin, char_probs,
+                                            timings, texts)
+    return [AnchorResult(ts, float(a), float(b), float(c))
+            for (ts, _te), (a, b, c) in zip(ranges, segments)]
+
+
+def trust_anchors(anchors: list[AnchorResult], fps: float, thresholds: dict,
+                  dropped: list | None = None) -> list[AnchorResult]:
+    """五维检查（spec §6.3 细则 3）：分数 / 时长 / 单调 / 相邻速度 / 间隔。
+
+    顺序贪心：与最近保留锚点冲突者丢弃（重复句漂移主因），原因记入 dropped。
+    """
+    th = dict(DEFAULT_ANCHOR_THRESHOLDS)
+    th.update(thresholds or {})
+    kept: list[AnchorResult] = []
+    for a in sorted(anchors, key=lambda x: x.token_idx):
+        reasons = []
+        if a.score < th["min_score"]:
+            reasons.append(f"score {a.score:.2f}")
+        if a.t1 - a.t0 < 1.0 / fps:
+            reasons.append("duration<1frame")
+        if kept:
+            p = kept[-1]
+            dt = a.t0 - p.t0
+            if dt <= 0:
+                reasons.append("time-reversed")
+            else:
+                d_tok = a.token_idx - p.token_idx
+                speed = d_tok / dt
+                if not th["min_speed"] <= speed <= th["max_speed"]:
+                    reasons.append(f"speed {speed:.1f}")
+                # 音频覆盖：锚点间隔须能被块间文本解释（min_speed 速率的
+                # 时长下限）；绝对下限 max_gap_seconds 仅约束近距锚点——
+                # 稀疏锚点按设计间隔 ~target_span，不能用绝对值误杀
+                hole = a.t0 - p.t1
+                explainable = max(th["max_gap_seconds"],
+                                  d_tok / th["min_speed"])
+                if hole > explainable:
+                    reasons.append(f"gap {hole:.1f}s")
+        if reasons:
+            if dropped is not None:
+                dropped.append({"token_idx": a.token_idx, "reasons": reasons})
+        else:
+            kept.append(a)
+    return kept
+
+
+def plan_segments(anchors: list[AnchorResult], audio_end: float,
+                  n_tokens: int) -> list[Segment]:
+    """锚点 → 分段表；首锚前 / 末锚后独立成段（spec §6.3 细则 2）。
+
+    段边界取锚点 t0：锚点句的音频归属其所在段（t1 边界会把锚点句
+    自身的音频排除在段窗口外）。
+    """
+    anchors = sorted(anchors, key=lambda a: a.token_idx)
+    segs: list[Segment] = []
+    prev_tok, prev_audio = 0, 0.0
+    for i, a in enumerate(anchors):
+        if a.token_idx >= n_tokens:
+            break
+        nxt = anchors[i + 1] if i + 1 < len(anchors) else None
+        if a.token_idx > prev_tok:
+            segs.append(Segment(len(segs), (prev_tok, a.token_idx),
+                                (prev_audio, a.t0), "head"))
+        end_tok = min(nxt.token_idx, n_tokens) if nxt else n_tokens
+        end_audio = nxt.t0 if nxt else audio_end
+        segs.append(Segment(len(segs), (a.token_idx, end_tok),
+                            (a.t0, end_audio), f"anchor:{a.token_idx}"))
+        prev_tok, prev_audio = end_tok, end_audio
+    if not segs:
+        segs.append(Segment(0, (0, n_tokens), (0.0, audio_end), "whole"))
+    return segs
+
+
+def _states_for_window(rom, inferencer: CtcInferencer, ts: int, te: int) -> int:
+    """窗口内 DP 状态数（含 blank 与首尾标记），不实际跑 DP。"""
+    _, _, n_states = _build_ground_truth(rom, inferencer,
+                                         _punct_ranges(rom, ts, te))
+    return n_states
+
+
+def _bound_segments(segs, rom, inferencer, sent_tok, fps, budget):
+    """锚点不可靠导致超大段时，按句边界递归二分至 DP 估算 ≤ 预算。
+
+    spec §6.3 细则 4 的落地策略：锚点被拒后不退化为无界整段 DP，
+    而是句边界二分 + 音频按 token 比例分配窗口（均匀语速假设，
+    偏差由段重试的窗口外扩与 needs_review 兜底）。
+    """
+    out: list[Segment] = []
+    stack = list(segs)
+    while stack:
+        s = stack.pop()
+        ts, te = s.tok_range
+        frames = max(1, int((s.audio_range[1] - s.audio_range[0]) * fps))
+        n_states = _states_for_window(rom, inferencer, ts, te)
+        splittable = [b for b in (t[0] for t in sent_tok) if ts < b < te]
+        if (estimate_dp_memory(n_states, frames) <= budget
+                or te - ts < 2 or not splittable):
+            out.append(s)
+            continue
+        cut = min(splittable, key=lambda b: abs(b - (ts + te) // 2))
+        frac = (cut - ts) / (te - ts)
+        a_cut = s.audio_range[0] + frac * (s.audio_range[1] - s.audio_range[0])
+        stack.append(Segment(-1, (ts, cut), (s.audio_range[0], a_cut),
+                             s.anchor_source + "/split"))
+        stack.append(Segment(-1, (cut, te), (a_cut, s.audio_range[1]),
+                             s.anchor_source + "/split"))
+    return [Segment(i, g.tok_range, g.audio_range, g.anchor_source,
+                    g.retries, g.fail_reason)
+            for i, g in enumerate(out)]
+
+
+def _orig_range_of_tokens(norm, rom, ts: int, te: int) -> list[int] | None:
+    us = [u for u in rom.units
+          if u.kind != "unmappable" and ts <= u.next_start < te]
+    if not us:
+        return None
+    ns = min(u.orig_start for u in us)
+    ne = max(u.orig_end for u in us)
+    o0, o1 = norm.orig_range_of(ns, ne)
+    return [o0, o1]
+
+
+def align_anchored(mm_path: Path, meta: dict, chain, cancel, progress=None,
+                   inferencer: CtcInferencer | None = None) -> list[CharSpan]:
+    """锚点两段式：粗对齐定窗 → 分段全精度 DP → 合并（spec §6.3 细则 5-8）。
+
+    每段上下文前后各扩 1 句，合并时仅取段核心 token 的时间（重叠区以
+    全精度结果为准）；段重试上限 2（每次音频窗口外扩 2s），仍失败则该段
+    needs_review。分段记录写入 meta["anchor_segments"] 等键。
+    """
+    norm, rom = chain
+    if cancel is not None and cancel.is_set():
+        raise OperationCancelled()
+    if inferencer is None:
+        inferencer = CtcInferencer()
+    fps = meta["fps"]
+    n_frames = meta["frames"]
+    audio_end = n_frames / fps
+
+    anchor_set = set(select_anchor_sentences(norm))
+    sent_tok = _sentence_token_ranges(norm, rom)
+    anchor_tok = [rom.token_span_of_norm(s, e)[0]
+                  for s, e in _sentence_ranges(norm)
+                  if s in anchor_set and rom.token_span_of_norm(s, e)]
+    coarse = coarse_align_anchors(mm_path, meta, chain, anchor_tok, cancel,
+                                  inferencer=inferencer)
+    dropped_info: list[dict] = []
+    cfg = load_config()
+    trusted = trust_anchors(coarse, fps, cfg.aligner.get("anchor", {}),
+                            dropped=dropped_info)
+    segs = plan_segments(trusted, audio_end, len(rom.tokens))
+    budget = (psutil.virtual_memory().available
+              * cfg.aligner.get("memory_budget_ratio", 0.5))
+    segs = _bound_segments(segs, rom, inferencer, sent_tok, fps, budget)
+    lp = np.memmap(mm_path, dtype=np.float32, mode="r",
+                   shape=(n_frames, meta["vocab"]))
+
+    token_times: list = [None] * len(rom.tokens)
+    failed_tokens: set = set()
+    records: list[dict] = []
+    for seg in segs:
+        if cancel is not None and cancel.is_set():
+            raise OperationCancelled()
+        cs, ce = seg.tok_range
+        if ce <= cs:
+            continue
+        overlap = [j for j, (ts, te) in enumerate(sent_tok)
+                   if te > cs and ts < ce]
+        j0, j1 = overlap[0], overlap[-1]
+        ctx_s = sent_tok[j0 - 1][0] if j0 > 0 else sent_tok[j0][0]
+        ctx_e = sent_tok[j1 + 1][1] if j1 + 1 < len(sent_tok) else sent_tok[j1][1]
+        ranges = _punct_ranges(rom, ctx_s, ctx_e)
+
+        fail = None
+        tt = None
+        n_states = 0
+        retries = 0
+        for attempt in range(3):  # 初次 + 重试上限 2
+            retries = attempt
+            pad = attempt * 2.0  # 窗口外扩，容纳锚点边界漂移
+            a0 = max(0.0, seg.audio_range[0] - pad)
+            a1 = min(audio_end, seg.audio_range[1] + pad)
+            f0 = max(0, int(a0 * fps))
+            f1 = min(n_frames, max(f0 + 1, int(round(a1 * fps))))
+            try:
+                tt, n_states = _align_token_window(lp, f0, f1, rom, ranges,
+                                                   inferencer, fps)
+                fail = None
+                break
+            except Exception as ex:
+                fail = f"{type(ex).__name__}: {ex}"
+        if tt is None:
+            failed_tokens.update(range(cs, ce))
+        else:
+            for k in range(cs, ce):
+                token_times[k] = tt[k]
+        records.append({
+            "segment_id": seg.segment_id,
+            "tok_range": list(seg.tok_range),
+            "audio_range": list(seg.audio_range),
+            "orig_range": _orig_range_of_tokens(norm, rom, cs, ce),
+            "anchor_source": seg.anchor_source,
+            "retries": retries,
+            "fail_reason": fail,
+            "n_states": n_states,
+            "mem_est_bytes": estimate_dp_memory(
+                max(n_states, 1),
+                max(1, int((seg.audio_range[1] - seg.audio_range[0]) * fps))),
+        })
+        if progress:
+            progress((seg.segment_id + 1) / len(segs))
+
+    meta["anchor_segments"] = records
+    meta["anchors_dropped"] = dropped_info
+    spans = _spans_from_token_times(norm, rom, token_times, failed_tokens)
+    ts_sorted = [s.t0 for s in spans if s.t0 is not None]
+    meta["anchor_merge"] = {
+        "count_reversed": sum(1 for a, b in zip(ts_sorted, ts_sorted[1:])
+                              if b < a - 1e-9),
+    }
+    return spans
