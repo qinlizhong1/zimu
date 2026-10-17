@@ -25,7 +25,10 @@ def test_four_categories_grouped():
 
 def test_unknown_is_default_for_unclassifiable():
     grouped = four_category_anomalies([anomaly("whatever_not_in_list")])
-    assert list(grouped.keys()) == ["unknown"]
+    # 四类键恒存在（报告结构稳定），但仅 unknown 非空
+    assert set(grouped.keys()) == {"script_unmatched", "audio_extra",
+                                   "suspected_asr_error", "unknown"}
+    assert [k for k, v in grouped.items() if v] == ["unknown"]
     assert grouped["unknown"][0]["original_category"] == "whatever_not_in_list"
 
 
