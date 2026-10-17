@@ -1,6 +1,6 @@
 annotated-doc==0.0.5
 anyio==4.15.1
-av==19.0.1
+av==14.0.0
 cffi==2.1.1
 click==8.5.0
 ctc-segmentation==1.7.5
