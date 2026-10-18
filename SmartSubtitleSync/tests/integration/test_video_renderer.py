@@ -133,3 +133,15 @@ def test_libass_warning_detection():
     bad = "fontselect: failed to find any fallback"
     assert bad in _libass_error_line(bad)
     assert _libass_error_line("libass: error occurred") != ""
+
+
+def test_progress_line_handles_na():
+    # ffmpeg -progress 首帧前会发 out_time_us=N/A，不得让 int() 崩
+    from app.core.video_renderer import _progress_frac
+
+    assert _progress_frac("out_time_us=N/A", 85.2) is None
+    assert _progress_frac("out_time_ms=N/A", 85.2) is None
+    assert _progress_frac("out_time_us=12345678", 85.2) == pytest.approx(
+        12.345678 / 85.2)
+    assert _progress_frac("out_time_us=999999999999", 10.0) == 1.0  # 封顶
+    assert _progress_frac("out_time_us=100", 0.0) is None           # 无时长

@@ -165,6 +165,19 @@ def _unique_output(p: Path) -> Path:
     return parent / f"{stem}-{n}{suffix}"
 
 
+def _progress_frac(line: str, duration: float) -> float | None:
+    """解析 ffmpeg -progress 的 out_time_us 行 → 进度分数。
+
+    首帧处理前 ffmpeg 会发 N/A；未知值/无时长返回 None 而非崩溃。
+    """
+    if not line.startswith("out_time_us=") or duration <= 0:
+        return None
+    raw = line.split("=", 1)[1]
+    if not raw.isdigit():
+        return None
+    return min(int(raw) / 1e6 / duration, 1.0)
+
+
 def burn(video: Path, srt: Path, out: Path, style: BurnStyle, crf: int = 20,
          progress=None, cancel: threading.Event | None = None) -> Path:
     """烧录字幕（MP4/H.264/AAC），进度真实（out_time/时长），取消终止进程。"""
@@ -192,11 +205,9 @@ def burn(video: Path, srt: Path, out: Path, style: BurnStyle, crf: int = 20,
         for line in proc.stdout:
             if cancel is not None and cancel.is_set():
                 raise OperationCancelled()
-            line = line.strip()
-            if line.startswith("out_time_us=") and duration > 0:
-                frac = min(int(line.split("=")[1]) / 1e6 / duration, 1.0)
-                if progress:
-                    progress(frac)
+            frac = _progress_frac(line.strip(), duration)
+            if frac is not None and progress:
+                progress(frac)
     except OperationCancelled:
         proc.terminate()
         try:
