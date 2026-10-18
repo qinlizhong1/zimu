@@ -1,0 +1,40 @@
+# CLAUDE.md — SmartSubtitleSync 项目须知
+
+## 布局
+
+- `app/core/` 纯逻辑核心（无 Qt 依赖）：normalizer→romanizer 映射链、双引擎
+  （ctc_aligner/speech_recognizer/text_aligner）、aligner_service 状态机、
+  切分/SRT/烧录/验证、task_manager、quality/report。
+- `app/ui/` PySide6 薄层：main_window/worker/subtitle_editor/settings_dialog。
+  可测逻辑一律下沉 core（EditorModel 模式）。
+- `tests/` unit（无模型）/ integration（模型或 ffmpeg）/ faults（故障注入）。
+  markers: model/slow/gui/integration/fault。
+- `resources/` 集中配置（default_config.json）与 spike 结论（mms_verification.md）。
+- `scripts/` 安装/启动/验证/测试媒体/测试报告。
+
+## 硬约束（违反即 bug）
+
+1. 时间戳诚实性：禁止伪造/拉伸时间戳满足约束；估算必须
+   `estimated=True` + `estimate_strategy`；未匹配片段 `needs_review=True`。
+2. 映射链禁止下标反推——单元只能由构造过程显式生成（normalizer/romanizer）。
+3. 覆盖率分母=可对齐字符（标点等 unmappable span `method=""` 不计）。
+4. 阈值各引擎独立比较；raw_score 未校准，禁止跨引擎比较。
+5. 重导出永远用编辑器内存数据；恢复必须三哈希（视频/讲稿/配置）匹配。
+6. 报告必填 calibration/data_origin（report_writer 强制）。
+
+## 常用命令
+
+```bash
+.venv/bin/pytest tests -q                        # 全量（模型已缓存 ~100s）
+.venv/bin/pytest tests -m "not model" -q         # 快速
+.venv/bin/python scripts/run_test_report.py      # 实测报告（禁手改数值）
+```
+
+## 环境事实（本机）
+
+- 烧录环境已修复（2026-10-19）：本机用 `ffmpeg-full`（含 libass），曾因
+  x265 升级 dyld 断链导致 `-filters` 崩溃无输出、被误读为缺 libass；
+  若再出现同类问题：`brew reinstall ffmpeg-full && brew unlink ffmpeg &&
+  brew link ffmpeg-full`。常规 brew `ffmpeg` formula **不含 libass**，勿切换。
+- av 锁定 `>=14,<15`（faster-whisper 1.2.1 需要 metadata_errors）。
+- 中文 TTS 用 `say -v Tingting`（不支持 `-o /dev/null`，探测用临时文件）。

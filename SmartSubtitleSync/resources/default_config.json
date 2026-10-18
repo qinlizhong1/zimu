@@ -1,0 +1,53 @@
+{
+  "quality_thresholds": {
+    "mms": {
+      "min_global_coverage": 0.9,
+      "max_review_ratio": 0.2,
+      "max_reversed": 0
+    },
+    "whisper": {
+      "min_global_coverage": 0.85,
+      "max_review_ratio": 0.25,
+      "max_reversed": 0
+    },
+    "calibration": {
+      "mms": "uncalibrated",
+      "whisper": "uncalibrated"
+    }
+  },
+  "aligner": {
+    "primary": "mms_ctc",
+    "local_retry_limit": 2,
+    "memory_budget_ratio": 0.5,
+    "anchor": {
+      "min_score": -1.5,
+      "min_speed": 0.5,
+      "max_speed": 12.0,
+      "max_gap_seconds": 30.0
+    }
+  },
+  "asr": {
+    "model_size": "small",
+    "compute_type": "int8"
+  },
+  "segment": {
+    "max_chars_per_line": 18,
+    "max_lines": 2,
+    "min_duration": 0.8,
+    "max_duration": 6.0,
+    "pause_break": 0.4
+  },
+  "burn": {
+    "font": "Hiragino Sans GB",
+    "font_size_ratio": 0.05,
+    "primary_color": "&H00FFFFFF",
+    "outline_color": "&H00000000",
+    "outline_width": 2,
+    "margin_v": 40,
+    "crf": 20
+  },
+  "output": {
+    "generate_srt": true,
+    "keep_intermediates": false
+  }
+}

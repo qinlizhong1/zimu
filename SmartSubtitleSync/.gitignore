@@ -1,0 +1,9 @@
+models_cache/
+.venv/
+output/
+.tasks/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/reports/
+logs/

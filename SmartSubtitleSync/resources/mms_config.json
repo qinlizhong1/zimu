@@ -1,0 +1,53 @@
+{
+  "model_name": "MahmoudAshraf/mms-300m-1130-forced-aligner",
+  "fps": 50.0,
+  "vocab_size": 31,
+  "dp_mem_formula": "states * min(min_window_size=8000, frames) * 4 bytes",
+  "lp_ram_bytes_per_frame": 124,
+  "mem_measurements": [
+    {
+      "minutes": 1.0,
+      "chars": 210,
+      "states": 226,
+      "frames": 3000,
+      "vocab": 31,
+      "est_lp_mb": 0.4,
+      "est_table_mb": 2.7,
+      "peak_rss_delta_mb": 0.0,
+      "elapsed_s": 0.02
+    },
+    {
+      "minutes": 5.0,
+      "chars": 1050,
+      "states": 1122,
+      "frames": 15000,
+      "vocab": 31,
+      "est_lp_mb": 1.9,
+      "est_table_mb": 35.9,
+      "peak_rss_delta_mb": 35.9,
+      "elapsed_s": 0.09
+    },
+    {
+      "minutes": 15.0,
+      "chars": 3150,
+      "states": 3362,
+      "frames": 45000,
+      "vocab": 31,
+      "est_lp_mb": 5.6,
+      "est_table_mb": 107.6,
+      "peak_rss_delta_mb": 107.7,
+      "elapsed_s": 0.21
+    },
+    {
+      "minutes": 60.0,
+      "chars": 12600,
+      "states": 13442,
+      "frames": 180000,
+      "vocab": 31,
+      "est_lp_mb": 22.3,
+      "est_table_mb": 430.1,
+      "peak_rss_delta_mb": 430.2,
+      "elapsed_s": 0.89
+    }
+  ]
+}
