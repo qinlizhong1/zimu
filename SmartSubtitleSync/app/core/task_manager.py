@@ -274,7 +274,11 @@ class TaskManager:
             state = {"input_sha256": self._fingerprints(),
                      "stages_done": done,
                      "artifacts": {}}
-            self._write_state(task_dir, state)
+            try:
+                self._write_state(task_dir, state)
+            except Exception as ex:
+                return self._finish(ctx, task_dir, False, Stage.FAILED,
+                                    f"state 写入失败（磁盘满/权限）: {ex}")
 
             n = len(STAGE_ORDER)
             for i, stage in enumerate(STAGE_ORDER):

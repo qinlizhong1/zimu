@@ -330,7 +330,8 @@ def align_script_to_asr(norm, asr, thresholds, cancel) -> AlignmentResult:
     audio_dur = max((t.t1 for seg in asr.segments for t in seg.tokens),
                     default=0.0)
     cfg = load_config()
-    qr = evaluate(spans, len(norm.normalized), audio_dur, "whisper_dp",
+    effective = sum(1 for s in spans if s.method != "")  # 标点不计入分母
+    qr = evaluate(spans, effective, audio_dur, "whisper_dp",
                   cfg.quality_thresholds.whisper)
     return AlignmentResult(
         spans=spans, engine="whisper_dp", status="FALLBACK_PARTIAL",

@@ -242,8 +242,10 @@ def _unit_span(norm, unit, t0, t1, score) -> CharSpan:
     if t0 is not None:
         raw = RawScore("mms_ctc", "ctc_seg_avg_logprob", score,
                        context={"token_range": [unit.next_start, unit.next_end]})
+    # unmappable（标点等）method=""：结构性不可对齐，不计入覆盖率分母
+    method = "" if unit.kind == "unmappable" else "mms_ctc"
     return CharSpan(orig_start=orig_start, orig_end=orig_end, t0=t0, t1=t1,
-                    raw_score=raw, method="mms_ctc")
+                    raw_score=raw, method=method)
 
 
 def _ctc_config(inferencer: CtcInferencer, fps: float):
@@ -373,7 +375,8 @@ def align_mms(wav: Path, chain, cancel,
         anchor_meta = {k: meta.pop(k) for k in list(meta)
                        if k.startswith("anchor")}
         audio_dur = meta["frames"] / meta["fps"]
-        qr = quality.evaluate(spans, len(norm.normalized), audio_dur,
+        effective = sum(1 for s in spans if s.method != "")
+        qr = quality.evaluate(spans, effective, audio_dur,
                               "mms_ctc", cfg.quality_thresholds.mms)
         ok = quality.passes_global(qr, cfg.quality_thresholds.mms)
         return AlignmentResult(

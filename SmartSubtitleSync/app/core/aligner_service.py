@@ -74,10 +74,13 @@ def run_alignment(audio, script_text, cfg, cancel, progress=None,
         return _cancelled(history)
 
     norm, rom = build_chain(script_text)
-    norm_len = len(norm.normalized)
     audio_dur = _audio_duration(audio)
     qm = cfg.quality_thresholds.mms
     retry_limit = int(cfg.aligner.get("local_retry_limit", 2))
+
+    def effective_len(spans):
+        # 覆盖率分母 = 可对齐字符（标点等结构性不可对齐 span 不计）
+        return sum(1 for s in spans if s.method != "")
 
     # ---- PRIMARY_RUNNING ----
     go("PRIMARY_RUNNING", "开始 MMS 对齐")
@@ -93,7 +96,8 @@ def run_alignment(audio, script_text, cfg, cancel, progress=None,
     retry_records: list[dict] = []
     bad: list = []
     if primary is not None:
-        qr = evaluate_fn(primary.spans, norm_len, audio_dur, "mms_ctc", qm)
+        qr = evaluate_fn(primary.spans, effective_len(primary.spans),
+                         audio_dur, "mms_ctc", qm)
         while True:
             bad = locate_fn(qr)
             if passes_fn(qr, qm) and not bad:
@@ -104,6 +108,12 @@ def run_alignment(audio, script_text, cfg, cancel, progress=None,
                    + (f"（经 {len(retry_records)} 次局部重试）" if retry_records
                       else "（一次通过）"))
                 return primary
+            if not bad:
+                # 全局不达标且无局部可修片段：确定性重跑无意义，直接降级
+                go("FALLBACK_RUNNING",
+                   f"主引擎全局不达标（覆盖率 "
+                   f"{qr.metrics.get('ratio_coverage')}）且无局部可修片段")
+                break
             if len(retry_records) >= retry_limit:
                 go("FALLBACK_RUNNING",
                    f"局部重试达上限（{retry_limit}），剩余坏片段 {bad}")
@@ -121,7 +131,8 @@ def run_alignment(audio, script_text, cfg, cancel, progress=None,
                 primary = None
                 go("FALLBACK_RUNNING", f"局部重试异常: {ex}")
                 break
-            qr = evaluate_fn(primary.spans, norm_len, audio_dur, "mms_ctc", qm)
+            qr = evaluate_fn(primary.spans, effective_len(primary.spans),
+                             audio_dur, "mms_ctc", qm)
             retry_records.append({
                 "范围": [list(r) for r in bad],
                 "原因": "低质量局部片段",
@@ -164,8 +175,9 @@ def run_alignment(audio, script_text, cfg, cancel, progress=None,
         status="FALLBACK_PARTIAL", quality=fb.quality,
         meta={"state_history": history, "switch_reason": switch_reason,
               "local_retries": retry_records,
-              "primary_quality": (evaluate_fn(primary.spans, norm_len,
-                                              audio_dur, "mms_ctc", qm).metrics
-                                  if primary is not None else None),
+              "primary_quality": (evaluate_fn(
+                  primary.spans, effective_len(primary.spans),
+                  audio_dur, "mms_ctc", qm).metrics
+                  if primary is not None else None),
               "fallback_engine": fb.engine},
     )
