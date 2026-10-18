@@ -32,7 +32,9 @@
 
 ## 环境事实（本机）
 
-- brew ffmpeg **无 libass**：烧录测试受限分支；`brew reinstall ffmpeg` 后
-  重跑 `tests/integration/test_video_renderer.py` 与报告脚本。
+- 烧录环境已修复（2026-10-19）：本机用 `ffmpeg-full`（含 libass），曾因
+  x265 升级 dyld 断链导致 `-filters` 崩溃无输出、被误读为缺 libass；
+  若再出现同类问题：`brew reinstall ffmpeg-full && brew unlink ffmpeg &&
+  brew link ffmpeg-full`。常规 brew `ffmpeg` formula **不含 libass**，勿切换。
 - av 锁定 `>=14,<15`（faster-whisper 1.2.1 需要 metadata_errors）。
 - 中文 TTS 用 `say -v Tingting`（不支持 `-o /dev/null`，探测用临时文件）。
