@@ -30,15 +30,23 @@ def _libass_error_line(stderr: str) -> str:
 
 @dataclass
 class BurnStyle:
+    """字号语义：单字宽 = 视频宽 × font_width_ratio（ASS FontSize 按
+    PlayResY=288 换算，渲染像素 = FontSize × H/288，横竖屏一致）。"""
     font: str = "Hiragino Sans GB"
-    font_size: int = 24
+    font_width_ratio: float = 0.05
     primary_color: str = "&H00FFFFFF"
     outline_color: str = "&H00000000"
     outline_width: int = 2
     margin_v: int = 40
 
-    def force_style(self) -> str:
-        return (f"FontName={self.font},FontSize={self.font_size},"
+    def ass_font_size(self, width: int, height: int) -> int:
+        if width <= 0 or height <= 0:
+            return 24
+        return round(self.font_width_ratio * width * 288 / height)
+
+    def force_style(self, width: int, height: int) -> str:
+        return (f"FontName={self.font},"
+                f"FontSize={self.ass_font_size(width, height)},"
                 f"PrimaryColour={self.primary_color},"
                 f"OutlineColour={self.outline_color},"
                 f"Outline={self.outline_width},MarginV={self.margin_v}")
@@ -135,10 +143,10 @@ def _smoke_burn(style: BurnStyle) -> tuple[bool, float, str]:
         srt.write_text("1\n00:00:00,000 --> 00:00:01,000\n字体渲染自检\n",
                        encoding="utf-8")
         out = td / "smoke.mp4"
-        smoke_style = BurnStyle(font=style.font, font_size=160, margin_v=0,
-                                outline_width=2)
+        smoke_style = BurnStyle(font=style.font, font_width_ratio=0.5,
+                                margin_v=0, outline_width=2)
         vf = (f"subtitles={escape_filter_path(srt)}"
-              f":force_style='{smoke_style.force_style()}'")
+              f":force_style='{smoke_style.force_style(320, 240)}'")
         r = _run(["ffmpeg", "-y", "-i", str(black), "-vf", vf,
                   "-c:v", "libx264", "-preset", "ultrafast",
                   "-pix_fmt", "yuv420p", str(out)])
@@ -191,9 +199,10 @@ def burn(video: Path, srt: Path, out: Path, style: BurnStyle, crf: int = 20,
     out = _unique_output(Path(out))
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    duration = probe(video).container_duration
+    info = probe(video)
+    duration = info.container_duration
     vf = (f"subtitles={escape_filter_path(srt.resolve())}"
-          f":force_style='{style.force_style()}'")
+          f":force_style='{style.force_style(info.width, info.height)}'")
     cmd = ["ffmpeg", "-y", "-nostats", "-loglevel", "error",
            "-progress", "pipe:1", "-i", str(video),
            "-vf", vf, "-c:v", "libx264", "-crf", str(crf),

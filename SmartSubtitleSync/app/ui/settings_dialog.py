@@ -54,12 +54,14 @@ def _build_dialog():
 
             font_row = QHBoxLayout()
             self.font = QLineEdit(cfg.burn.get("font", "Hiragino Sans GB"))
-            self.font_size = QSpinBox()
-            self.font_size.setRange(10, 96)
-            self.font_size.setValue(cfg.burn.get("font_size", 24))
+            self.font_ratio = QDoubleSpinBox()
+            self.font_ratio.setRange(0.02, 0.12)
+            self.font_ratio.setSingleStep(0.005)
+            self.font_ratio.setDecimals(3)
+            self.font_ratio.setValue(cfg.burn.get("font_size_ratio", 0.05))
             font_row.addWidget(self.font, stretch=1)
-            font_row.addWidget(QLabel("字号:"))
-            font_row.addWidget(self.font_size)
+            font_row.addWidget(QLabel("字号占宽:"))
+            font_row.addWidget(self.font_ratio)
             form.addRow("字体:", font_row)
 
             self.primary_color = QLineEdit(
@@ -110,7 +112,8 @@ def _build_dialog():
                 "min_duration": self.min_dur.value(),
                 "max_duration": self.max_dur.value()})
             self.cfg.burn.update({
-                "font": self.font.text(), "font_size": self.font_size.value(),
+                "font": self.font.text(),
+                "font_size_ratio": self.font_ratio.value(),
                 "primary_color": self.primary_color.text(),
                 "outline_color": self.outline_color.text(),
                 "outline_width": self.outline_width.value(),

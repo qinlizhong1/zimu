@@ -104,7 +104,7 @@ def _default_impls() -> dict:
         b = ctx["cfg"].burn
         style = BurnStyle(
             font=b.get("font", "Hiragino Sans GB"),
-            font_size=b.get("font_size", 24),
+            font_width_ratio=b.get("font_size_ratio", 0.05),
             primary_color=b.get("primary_color", "&H00FFFFFF"),
             outline_color=b.get("outline_color", "&H00000000"),
             outline_width=b.get("outline_width", 2),
