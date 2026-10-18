@@ -103,7 +103,7 @@ def _default_impls() -> dict:
         from app.core.video_renderer import BurnStyle, burn as _burn
         b = ctx["cfg"].burn
         style = BurnStyle(
-            font=b.get("font", "PingFang SC"),
+            font=b.get("font", "Hiragino Sans GB"),
             font_size=b.get("font_size", 24),
             primary_color=b.get("primary_color", "&H00FFFFFF"),
             outline_color=b.get("outline_color", "&H00000000"),

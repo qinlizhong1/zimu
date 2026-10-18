@@ -120,3 +120,16 @@ def test_unique_output_suffix(tmp_path):
     p2.touch()
     p3 = _unique_output(p)
     assert p3 != p and p3 != p2
+
+
+def test_libass_warning_detection():
+    # 成功的字体选择日志（-> 命中字体文件）不是错误；真失败才算
+    from app.core.video_renderer import _libass_error_line
+
+    ok_line = ("[Parsed_subtitles_0 @ 0x81] fontselect: (Hiragino Sans GB, 400, 0)"
+               " -> /System/Library/Fonts/Hiragino Sans GB.ttc, -1, HiraginoSansGB-W3")
+    assert _libass_error_line("") == ""
+    assert _libass_error_line(ok_line) == ""
+    bad = "fontselect: failed to find any fallback"
+    assert bad in _libass_error_line(bad)
+    assert _libass_error_line("libass: error occurred") != ""

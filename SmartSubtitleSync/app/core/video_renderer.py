@@ -17,12 +17,20 @@ from app.core.errors import OperationCancelled
 from app.core.media_probe import ProbeError, probe
 from app.core.timeline_validator import Issue
 
-_LIBASS_ERRORS = ("fontselect", "Font not found", "Glyph", "libass: error")
+# 仅匹配失败语义；libass 的 fontselect 成功选择日志（"-> 字体文件"）非错误
+_LIBASS_ERRORS = ("fontselect: failed", "failed to find", "Font not found",
+                  "libass: error")
+
+
+def _libass_error_line(stderr: str) -> str:
+    """返回首条真正的 libass 失败日志行；成功选择/整形日志返回空串。"""
+    return next((line for line in stderr.splitlines()
+                 if any(k in line for k in _LIBASS_ERRORS)), "")
 
 
 @dataclass
 class BurnStyle:
-    font: str = "PingFang SC"
+    font: str = "Hiragino Sans GB"
     font_size: int = 24
     primary_color: str = "&H00FFFFFF"
     outline_color: str = "&H00000000"
@@ -136,8 +144,7 @@ def _smoke_burn(style: BurnStyle) -> tuple[bool, float, str]:
                   "-pix_fmt", "yuv420p", str(out)])
         if r.returncode != 0:
             return False, 0.0, r.stderr[-200:]
-        err = next((line for line in r.stderr.splitlines()
-                    if any(k in line for k in _LIBASS_ERRORS)), "")
+        err = _libass_error_line(r.stderr)
         m = _run(["ffmpeg", "-i", str(out),
                   "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG",
                   "-f", "null", "-"])

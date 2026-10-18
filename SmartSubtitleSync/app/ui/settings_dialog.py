@@ -53,7 +53,7 @@ def _build_dialog():
             form.addRow("最长时长(s):", self.max_dur)
 
             font_row = QHBoxLayout()
-            self.font = QLineEdit(cfg.burn.get("font", "PingFang SC"))
+            self.font = QLineEdit(cfg.burn.get("font", "Hiragino Sans GB"))
             self.font_size = QSpinBox()
             self.font_size.setRange(10, 96)
             self.font_size.setValue(cfg.burn.get("font_size", 24))

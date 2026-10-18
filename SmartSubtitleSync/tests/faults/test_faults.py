@@ -17,20 +17,46 @@ from app.core.task_manager import OutputLocked, TaskInputs, TaskManager
 from app.utils.config import AppConfig
 
 
-def make_inputs(tmp_path, cfg=None) -> TaskInputs:
+def make_inputs(tmp_path, cfg=None, speech=False) -> TaskInputs:
     out = tmp_path / "out"
     out.mkdir(exist_ok=True)
     video = tmp_path / "v.mp4"
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i",
-         "testsrc=duration=1:size=160x120:rate=5",
-         "-f", "lavfi", "-i", "sine=duration=1", "-shortest",
-         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", str(video)],
-        check=True, capture_output=True)
+    if speech:
+        # 走真实降级链路的场景需要可转写语音（正弦波 whisper 转写为空）
+        from tests.conftest import synth_chinese_wav
+
+        wav = synth_chinese_wav(tmp_path, "大家好，这是故障注入测试。")
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(wav), "-f", "lavfi", "-i",
+             "color=black:s=160x120:rate=5", "-shortest",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", str(video)],
+            check=True, capture_output=True)
+        script_text = "大家好，这是故障注入测试。"
+    else:
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i",
+             "testsrc=duration=1:size=160x120:rate=5",
+             "-f", "lavfi", "-i", "sine=duration=1", "-shortest",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", str(video)],
+            check=True, capture_output=True)
+        script_text = "大家好测试。"
     script = tmp_path / "s.txt"
-    script.write_text("大家好测试。", encoding="utf-8")
+    script.write_text(script_text, encoding="utf-8")
     return TaskInputs(video=video, script=script, output_dir=out, cfg=cfg or AppConfig())
+
+
+def _tts_or_skip():
+    import tempfile
+    from pathlib import Path
+
+    try:
+        subprocess.run(["say", "-v", "Tingting", "-o",
+                        str(Path(tempfile.mkdtemp()) / "p.aiff"), "测"],
+                       check=True, capture_output=True, timeout=30)
+    except Exception as ex:
+        pytest.skip(f"无中文 TTS（say/Tingting）: {ex}")
 
 
 def fake_impls(hook=None):
@@ -80,9 +106,10 @@ def test_model_load_failure(tmp_path, monkeypatch):
     def boom(self, *a, **k):
         raise RuntimeError("模型权重加载失败: checkpoint 损坏")
 
+    _tts_or_skip()
     monkeypatch.setattr("app.core.ctc_aligner.CtcInferencer.__init__", boom)
-    inputs = make_inputs(tmp_path)
-    res = TaskManager(inputs).run()  # 真实阶段：align 降级 → burn 环境受限
+    inputs = make_inputs(tmp_path, speech=True)
+    res = TaskManager(inputs).run()  # 真实阶段：align 降级，备用可转写语音
     rep = json.loads(res.outputs["report"].read_text(encoding="utf-8"))
     hist = rep["alignment_meta"].get("state_history", [])
     # 状态：故障被设计内降级吞掉，但切换原因必须留痕
@@ -101,8 +128,9 @@ def test_dependency_missing(tmp_path, monkeypatch):
             raise ImportError("No module named 'transformers'")
         return real_import(name, *a, **k)
 
+    _tts_or_skip()
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    inputs = make_inputs(tmp_path)
+    inputs = make_inputs(tmp_path, speech=True)
     res = TaskManager(inputs).run()
     rep = json.loads(res.outputs["report"].read_text(encoding="utf-8"))
     hist = rep["alignment_meta"].get("state_history", [])

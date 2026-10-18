@@ -38,7 +38,7 @@
     "pause_break": 0.4
   },
   "burn": {
-    "font": "PingFang SC",
+    "font": "Hiragino Sans GB",
     "font_size": 24,
     "primary_color": "&H00FFFFFF",
     "outline_color": "&H00000000",
