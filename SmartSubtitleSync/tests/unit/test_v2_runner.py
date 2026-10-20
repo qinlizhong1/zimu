@@ -308,3 +308,94 @@ def test_on_line_callback_receives_stdout(tmp_path, monkeypatch):
     task = _mk_task(tmp_path)
     run_step1("https://x", task, on_line=got.append)
     assert got == ["line-a", "line-b"]
+
+
+def _patch_registry(monkeypatch, tmp_path):
+    from app.core.workflow import url_registry
+    p = tmp_path / "URL.numbers"
+    monkeypatch.setattr(url_registry, "registry_path", lambda: p)
+    return p
+
+
+def test_run_step1_duplicate_url_skips_subprocess(tmp_path, monkeypatch):
+    p = _patch_registry(monkeypatch, tmp_path)
+    p.write_text("https://x.com/v\n", encoding="utf-8")
+    spawned = []
+
+    def fake_popen(cmd, **kw):
+        spawned.append(cmd)
+        raise AssertionError("重复 URL 不应调起子进程")
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    with pytest.raises(WorkflowError) as ei:
+        run_step1("https://x.com/v&t=5", tmp_path)
+    assert "URL.numbers" in str(ei.value) or "已处理" in str(ei.value)
+    assert "https://x.com/v" in str(ei.value)
+    assert not spawned
+
+
+def test_run_step1_new_url_recorded_after_success(tmp_path, monkeypatch):
+    p = _patch_registry(monkeypatch, tmp_path)
+    captured = {}
+
+    def fake_popen(cmd, **kw):
+        captured["cmd"] = cmd
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe()
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    task = _mk_task(tmp_path)
+    run_step1("https://x.com/v\\&t=30", task)
+    assert "https://x.com/v" in p.read_text(encoding="utf-8")  # 成功后规范化入册
+
+
+def test_run_step1_failure_not_recorded(tmp_path, monkeypatch):
+    p = _patch_registry(monkeypatch, tmp_path)
+
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["Pipeline error: boom"])
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    with pytest.raises(WorkflowError):
+        run_step1("https://x.com/fail", tmp_path)
+    assert not p.exists()  # 记录时机 B：失败不入册
+
+
+def test_run_step1_local_file_not_registered(tmp_path, monkeypatch):
+    p = _patch_registry(monkeypatch, tmp_path)
+    captured = {}
+
+    def fake_popen(cmd, **kw):
+        captured["cmd"] = cmd
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe()
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    task = _mk_task(tmp_path)
+    run_step1("/tmp/local.mp4", task)
+    assert not p.exists()  # 本地文件不入 URL 注册表
+
+
+@pytest.fixture(autouse=True)
+def _isolated_registry(monkeypatch, tmp_path):
+    """所有 runner 测试的 URL 注册表都指向临时文件，绝不碰真实清单。"""
+    from app.core.workflow import url_registry
+    monkeypatch.setattr(url_registry, "registry_path",
+                        lambda: tmp_path / "URL.done.txt")

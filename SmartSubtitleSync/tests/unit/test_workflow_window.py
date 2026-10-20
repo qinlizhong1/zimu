@@ -187,3 +187,25 @@ def test_step_fail_last_line_red(qapp, tmp_path):
     _wait_done(win, qapp)
     assert "退出码 3" in win.log_view.toPlainText()
     assert _last_block_color(win).upper() == "#C62828"  # 失败行红色
+
+
+def test_duplicate_url_shows_red_line(qapp, tmp_path, monkeypatch):
+    # 重复 URL：走失败路径 → 日志末行红色，子进程未起
+    import subprocess as sp
+    from app.core.workflow import url_registry
+    p = tmp_path / "URL.numbers"
+    p.write_text("https://youtu.be/demo\n", encoding="utf-8")
+    monkeypatch.setattr(url_registry, "registry_path", lambda: p)
+
+    def no_spawn(cmd, **kw):
+        raise AssertionError("重复 URL 不应调起子进程")
+
+    monkeypatch.setattr(sp, "Popen", no_spawn)
+    win = WorkflowWindow()  # 不注入 fake：走真实 run_step1 的去重路径
+    win.url_edit.setText("https://youtu.be/demo&t=9")
+    win.taskdir_edit.setText(str(tmp_path / "task"))
+    win._launch_step(1)
+    _wait_done(win, qapp)
+    assert "已处理过" in win.log_view.toPlainText()
+    assert _last_block_color(win).upper() == "#C62828"
+    assert win.btn_step1.isEnabled()

@@ -112,12 +112,27 @@ def _workflow_params(**overrides) -> dict:
     return defaults
 
 
+def _is_url(s) -> bool:
+    return str(s).replace("\\", "").startswith(("http://", "https://"))
+
+
 def run_step1(url_or_file, task_dir: Path, python: str | None = None,
               cancel: threading.Event | None = None, on_line=None,
               **params) -> Path:
-    """步骤①：下载/导入 → 翻译配音（--subtitle-mode none）。返回配音成片。"""
+    """步骤①：下载/导入 → 翻译配音（--subtitle-mode none）。返回配音成片。
+
+    URL 输入先查 URL.done.txt 去重（重复→WorkflowError，GUI 红字提示）；
+    成功后才记录（失败可自然重试）。本地文件不入注册表。
+    """
+    from app.core.workflow import url_registry
     if python is not None:
         os.environ["TRANSFER_VENV_PYTHON"] = python
+    is_url = _is_url(url_or_file)
+    if is_url and url_registry.url_exists(url_or_file):
+        raise WorkflowError(
+            f"URL 已处理过（URL.done.txt 有记录），跳过下载: "
+            f"{url_registry.normalize_url(url_or_file)}；如需重跑请从"
+            f"{url_registry.registry_path()} 删除该行")
     p = _workflow_params(**params)
     task_dir = Path(task_dir)
     task_dir.mkdir(parents=True, exist_ok=True)
@@ -128,7 +143,10 @@ def run_step1(url_or_file, task_dir: Path, python: str | None = None,
              "--segment-min", str(p["segment_min"]),
              "--segment-max", str(p["segment_max"])],
             V2_PACKAGE_DIR, cancel, on_line)
-    return _newest_zh_video(task_dir)
+    video = _newest_zh_video(task_dir)
+    if is_url:
+        url_registry.record_url(url_or_file)  # 记录时机 B：成功后入册
+    return video
 
 
 def run_step2(task_dir: Path, python: str | None = None,
