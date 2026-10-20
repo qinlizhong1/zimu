@@ -24,6 +24,7 @@ class TranslationModel:
         self.task_dir = Path(task_dir)
         self.segments: list[TranslationRow] = []
         self._zh_json: Path | None = None
+        self._raw_rows: list[dict] = []
         self._load()
 
     def _load(self):
@@ -37,6 +38,11 @@ class TranslationModel:
             rows = json.loads(self._zh_json.read_text(encoding="utf-8"))
         except json.JSONDecodeError as ex:
             raise ValueError(f"{self._zh_json.name} 不是合法 JSON: {ex}") from ex
+        if not isinstance(rows, list):
+            raise ValueError(
+                f"{self._zh_json.name} 不是分段列表（可能被改写成了字典格式；"
+                f"compose-only 需要 [{ {}} 段对象] 列表，请从任务快照恢复）")
+        self._raw_rows = rows
         self.segments = [
             TranslationRow(int(r["index"]), float(r["start"]), float(r["end"]),
                            r.get("text") or "", r.get("translation") or "")
@@ -52,10 +58,21 @@ class TranslationModel:
         raise KeyError(f"段 {index} 不存在")
 
     def save(self) -> Path:
-        """写 compose 格式：{str(0基index): 译文}。"""
-        data = {str(s.index - 1): s.translation for s in self.segments}
-        path = self.task_dir / "output" / "input_zh.json"
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+        """写回加载的 _zh.json 元数据文件（compose-only 的输入）。
+
+        v2 compose-only 期望分段列表：仅更新各段 translation，
+        index/start/end/text/tts_* 等字段原样保留。
+        """
+        by_index = {s.index: s for s in self.segments}
+        rows = []
+        for raw in self._raw_rows:
+            row = dict(raw)
+            s = by_index.get(int(row.get("index", 0)))
+            if s is not None:
+                row["translation"] = s.translation
+            rows.append(row)
+        path = self._zh_json
+        path.write_text(json.dumps(rows, ensure_ascii=False, indent=2),
                         encoding="utf-8")
         return path
 

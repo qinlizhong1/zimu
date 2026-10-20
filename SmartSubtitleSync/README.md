@@ -26,7 +26,7 @@ cd SmartSubtitleSync
 
 1. **① 下载翻译配音**：贴 URL（YouTube/B站/X/TikTok）或本地视频 + 任务目录 → 点按钮。产出 `output/*_zh.mp4`（无中文字幕）。CLI：
    `python -m video_translator.app.main <url> -o <任务目录> --subtitle-mode none`（在 `video_translator/` 下）
-2. **② 润色译文重配音**：界面"打开译文编辑器"改译文 → 保存并重新配音（只重合成改动段）；或改 `output/input_zh.json` 后在任务目录跑 `--compose-only`
+2. **② 润色译文重配音**：界面"打开译文编辑器"改译文 → 保存并重新配音（只重合成改动段）；或手工编辑 `output/input_zh.json`（**分段列表格式**，只改各段的 `translation` 字段，index/起止时间/原文勿动）后在任务目录跑 `--compose-only`
 3. **③ 嵌入中文字幕**：一键 → `subs/<名>_final.mp4 + _final.srt + _final_report.json`。CLI：`python scripts/embed_subtitles.py <任务目录>`
 
 时间戳直接用配音时段窗口（不重跑对齐）；字号按画面宽 5% 自适应，横竖屏一致。

@@ -17,9 +17,9 @@ def make_task(tmp_path, rows=None):
     out.mkdir(parents=True)
     (out / "demo_zh.json").write_text(json.dumps(rows or [
         {"index": 1, "start": 0.0, "end": 2.0, "text": "hello",
-         "translation": "你好"},
+         "translation": "你好", "tts_duration": 1.9, "tts_adjusted": 2.0},
         {"index": 2, "start": 2.2, "end": 4.0, "text": "cache",
-         "translation": "缓存"},
+         "translation": "缓存", "tts_duration": 1.7, "tts_adjusted": 1.8},
     ], ensure_ascii=False), encoding="utf-8")
     return task
 
@@ -39,15 +39,32 @@ def test_edit_marks_modified(tmp_path):
     assert not m.segments[0].modified
 
 
-def test_save_writes_compose_format_zero_based(tmp_path):
+def test_save_writes_list_format_back_to_metadata(tmp_path):
+    # v2 compose-only 期望 input_zh.json 是分段列表（=元数据文件本身）：
+    # 保存=写回加载的 _zh.json，仅更新 translation，其余字段原样保留
     task = make_task(tmp_path)
     m = TranslationModel(task)
     m.edit(2, "高速缓存")
     path = m.save()
+    assert path == task / "output" / "demo_zh.json"  # 写回加载的元数据文件
     data = json.loads(path.read_text(encoding="utf-8"))
-    # v2 compose 格式：键为 0 基段 index（_zh.json 的 index 是 +1 后的）
-    assert data == {"0": "你好", "1": "高速缓存"}
-    assert path == task / "output" / "input_zh.json"
+    assert isinstance(data, list) and len(data) == 2
+    row2 = data[1]
+    assert row2["index"] == 2 and row2["start"] == 2.2 and row2["end"] == 4.0
+    assert row2["text"] == "cache"
+    assert row2["translation"] == "高速缓存"
+    assert row2["tts_duration"] == 1.7  # 其他字段不丢
+    assert data[0]["translation"] == "你好"  # 未改段不动
+
+
+def test_save_reload_roundtrip(tmp_path):
+    task = make_task(tmp_path)
+    m1 = TranslationModel(task)
+    m1.edit(1, "改动后的第一段")
+    m1.save()
+    m2 = TranslationModel(task)  # 重新加载，编辑结果可见
+    assert m2.segments[0].translation == "改动后的第一段"
+    assert m2.segments[0].t0 == 0.0
 
 
 def test_corrupted_zh_json_raises_readable(tmp_path):
