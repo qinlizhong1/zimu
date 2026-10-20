@@ -160,3 +160,30 @@ def test_clear_button_status_detects_step1(tmp_path, qapp):
     win._clear_and_refresh()
     text = win.result_label.text()
     assert "input_zh.mp4" in text and "已同步" in text
+
+
+def _last_block_color(win):
+    frag = win.log_view.document().lastBlock().begin().fragment()
+    return frag.charFormat().foreground().color().name()
+
+
+def test_step_done_last_line_green(qapp, tmp_path):
+    def ok(progress, cancel, log=None):
+        return {"video": tmp_path / "out.mp4"}
+
+    win = make_window(tmp_path, step1_fn=ok)
+    win._launch_step(1)
+    _wait_done(win, qapp)
+    assert "out.mp4" in win.log_view.toPlainText()
+    assert _last_block_color(win).upper() == "#2E7D32"  # 完成行绿色
+
+
+def test_step_fail_last_line_red(qapp, tmp_path):
+    def boom(progress, cancel, log=None):
+        raise RuntimeError("v2 命令失败（退出码 3）")
+
+    win = make_window(tmp_path, step1_fn=boom)
+    win._launch_step(1)
+    _wait_done(win, qapp)
+    assert "退出码 3" in win.log_view.toPlainText()
+    assert _last_block_color(win).upper() == "#C62828"  # 失败行红色

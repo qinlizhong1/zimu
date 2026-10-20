@@ -4,6 +4,7 @@
 触发），进度/取消/日志/产物路径；右卡片「讲稿对齐」打开原主窗口。
 步骤函数可注入（默认为 v2_runner/run_embed 真实实现），测试用 fake。
 """
+import html
 import subprocess
 import sys
 import threading
@@ -167,8 +168,13 @@ class WorkflowWindow(QMainWindow):
             self.taskdir_edit.setText(p)
 
     # ---- 执行 ----
-    def _log(self, msg):
-        self.log_view.appendPlainText(str(msg))
+    def _log(self, msg, color: str | None = None):
+        """追加一行日志；收尾行带色（完成绿/失败红，HTML 转义保内容安全）。"""
+        if color:
+            self.log_view.appendHtml(
+                f'<span style="color:{color}">{html.escape(str(msg))}</span>')
+        else:
+            self.log_view.appendPlainText(str(msg))
 
     def _launch_step(self, which: int):
         if self.worker is not None and self.worker.isRunning():
@@ -238,12 +244,12 @@ class WorkflowWindow(QMainWindow):
         self._restore_buttons()
         self.progress.setValue(100)
         video = result.get("video") or (result.get("srt") if isinstance(result, dict) else None)
-        self._log(f"完成: {video or result}")
+        self._log(f"完成: {video or result}", color="#2e7d32")
         self._refresh_status()  # 完成后刷新状态区（产物路径保留在日志）
 
     def _on_fail(self, msg: str):
         self._restore_buttons()
-        self._log(f"失败: {msg}")
+        self._log(f"失败: {msg}", color="#c62828")
         QMessageBox.warning(self, "步骤失败", msg)
 
     # ---- 其他入口 ----
