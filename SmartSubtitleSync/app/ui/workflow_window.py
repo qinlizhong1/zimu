@@ -1,0 +1,238 @@
+"""工作台主窗（设计 §6.3）：第一屏两入口并排。
+
+左卡片「视频翻译工作流」：URL/本地视频 + 任务目录 + 三步按钮（各自手工
+触发），进度/取消/日志/产物路径；右卡片「讲稿对齐」打开原主窗口。
+步骤函数可注入（默认为 v2_runner/run_embed 真实实现），测试用 fake。
+"""
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton,
+                               QVBoxLayout, QWidget)
+
+from app.core.workflow.v2_runner import run_step1, run_step2
+
+
+class WorkflowWorker(QThread):
+    progress = Signal(float)
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def run(self):
+        try:
+            result = self._fn(self._emit_progress, self.cancel_event)
+        except Exception as ex:
+            self.failed.emit(str(ex))
+            return
+        self.finished_ok.emit(result)
+
+    def _emit_progress(self, frac):
+        self.progress.emit(frac)
+
+
+def _default_step_fns():
+    def step1(url: str, task_dir: Path):
+        return lambda p, c: {"video": run_step1(url, Path(task_dir), cancel=c)}
+
+    def step2(task_dir: Path):
+        return lambda p, c: {"video": run_step2(Path(task_dir), cancel=c)}
+
+    def step3(task_dir: Path):
+        from app.core.workflow.embed import run_embed
+        return lambda p, c: run_embed(Path(task_dir), progress=p, cancel=c)
+
+    return step1, step2, step3
+
+
+class WorkflowWindow(QMainWindow):
+    def __init__(self, step1_fn=None, step2_fn=None, step3_fn=None):
+        super().__init__()
+        self.setWindowTitle("视频工作台")
+        self.resize(860, 560)
+        d1, d2, d3 = _default_step_fns()
+        # 注入契约：step fn = (progress, cancel) -> dict；None 时点击时用默认工厂
+        self._step1_fn = step1_fn
+        self._step2_fn = step2_fn
+        self._step3_fn = step3_fn
+        self._default1, self._default2, self._default3 = d1, d2, d3
+        self.worker: WorkflowWorker | None = None
+
+        central = QWidget()
+        root = QHBoxLayout(central)
+
+        # ---- 左卡片：视频翻译工作流 ----
+        left = QFrame(objectName="translateCard")
+        left.setFrameShape(QFrame.StyledPanel)
+        lv = QVBoxLayout(left)
+        lv.addWidget(QLabel("<b>视频翻译工作流</b><br>英文视频 → 中文配音 → 中文字幕"))
+
+        row1 = QHBoxLayout()
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("视频 URL（YouTube/B站/X/TikTok）或本地文件路径")
+        b_url = QPushButton("浏览…")
+        row1.addWidget(self.url_edit, stretch=1)
+        row1.addWidget(b_url)
+        lv.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        self.taskdir_edit = QLineEdit()
+        self.taskdir_edit.setPlaceholderText("任务目录（三步产物都放这里）")
+        b_dir = QPushButton("浏览…")
+        row2.addWidget(self.taskdir_edit, stretch=1)
+        row2.addWidget(b_dir)
+        lv.addLayout(row2)
+
+        self.btn_step1 = QPushButton("① 下载翻译配音（无字幕）")
+        self.btn_step2 = QPushButton("② 按当前译文重配音")
+        self.btn_step3 = QPushButton("③ 嵌入中文字幕")
+        for b in (self.btn_step1, self.btn_step2, self.btn_step3):
+            lv.addWidget(b)
+        self.btn_editor = QPushButton("打开译文编辑器（步骤②改译文）")
+        lv.addWidget(self.btn_editor)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        lv.addWidget(self.progress)
+        self.result_label = QLabel("")
+        self.result_label.setWordWrap(True)
+        lv.addWidget(self.result_label)
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        lv.addWidget(self.log_view, stretch=1)
+        row_btn = QHBoxLayout()
+        self.cancel_btn = QPushButton("取消")
+        self.open_btn = QPushButton("打开任务目录")
+        row_btn.addWidget(self.cancel_btn)
+        row_btn.addWidget(self.open_btn)
+        lv.addLayout(row_btn)
+
+        # ---- 右卡片：讲稿对齐（原模式） ----
+        right = QFrame(objectName="alignCard")
+        right.setFrameShape(QFrame.StyledPanel)
+        rv = QVBoxLayout(right)
+        rv.addWidget(QLabel("<b>讲稿对齐</b><br>已有中文讲稿的视频 → 对齐字幕"))
+        self.btn_align = QPushButton("打开讲稿对齐")
+        self.btn_align.setMinimumHeight(60)
+        rv.addWidget(self.btn_align)
+        rv.addStretch(1)
+
+        root.addWidget(left, stretch=3)
+        root.addWidget(right, stretch=2)
+        self.setCentralWidget(central)
+
+        b_url.clicked.connect(self._pick_file)
+        b_dir.clicked.connect(self._pick_dir)
+        self.btn_step1.clicked.connect(lambda: self._launch_step(1))
+        self.btn_step2.clicked.connect(lambda: self._launch_step(2))
+        self.btn_step3.clicked.connect(lambda: self._launch_step(3))
+        self.btn_editor.clicked.connect(self._open_editor)
+        self.btn_align.clicked.connect(self._open_align)
+        self.cancel_btn.clicked.connect(self.cancel)
+        self.open_btn.clicked.connect(self._open_task_dir)
+
+    # ---- 输入 ----
+    def _pick_file(self):
+        p, _ = QFileDialog.getOpenFileName(self, "选择视频", "",
+                                           "视频 (*.mp4 *.mov *.mkv *.avi *.flv);;所有文件 (*)")
+        if p:
+            self.url_edit.setText(p)
+
+    def _pick_dir(self):
+        p = QFileDialog.getExistingDirectory(self, "选择任务目录")
+        if p:
+            self.taskdir_edit.setText(p)
+
+    # ---- 执行 ----
+    def _log(self, msg):
+        self.log_view.appendPlainText(str(msg))
+
+    def _launch_step(self, which: int):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        task_dir = self.taskdir_edit.text().strip()
+        if which in (2, 3) and not task_dir:
+            QMessageBox.warning(self, "缺少任务目录", "步骤②③需要任务目录")
+            return
+        if which == 1:
+            url = self.url_edit.text().strip()
+            if not url:
+                QMessageBox.warning(self, "缺少输入", "请填写视频 URL 或本地文件路径")
+                return
+            if not task_dir:
+                QMessageBox.warning(self, "缺少任务目录", "请选择任务目录")
+                return
+            fn = self._step1_fn or self._default1(url, Path(task_dir))
+        elif which == 2:
+            fn = self._step2_fn or self._default2(Path(task_dir))
+        else:
+            fn = self._step3_fn or self._default3(Path(task_dir))
+
+        self.progress.setValue(0)
+        self.result_label.setText("")
+        for b in (self.btn_step1, self.btn_step2, self.btn_step3):
+            b.setEnabled(False)
+        self.worker = WorkflowWorker(fn)
+        self.worker.progress.connect(
+            lambda f: self.progress.setValue(int(f * 100)))
+        self.worker.finished_ok.connect(self._on_done)
+        self.worker.failed.connect(self._on_fail)
+        self._log(f"步骤{'①②③'[which - 1]} 开始…")
+        self.worker.start()
+
+    def cancel(self):
+        if self.worker is not None:
+            self._log("请求取消…")
+            self.worker.cancel()
+
+    def _restore_buttons(self):
+        for b in (self.btn_step1, self.btn_step2, self.btn_step3):
+            b.setEnabled(True)
+
+    def _on_done(self, result: dict):
+        self._restore_buttons()
+        self.progress.setValue(100)
+        video = result.get("video") or (result.get("srt") if isinstance(result, dict) else None)
+        self.result_label.setText(f"产物: {video}" if video else "完成")
+        self._log(f"完成: {video or result}")
+
+    def _on_fail(self, msg: str):
+        self._restore_buttons()
+        self._log(f"失败: {msg}")
+        QMessageBox.warning(self, "步骤失败", msg)
+
+    # ---- 其他入口 ----
+    def _open_editor(self):
+        from app.ui.translation_editor import get_dialog_class
+        task_dir = self.taskdir_edit.text().strip()
+        if not task_dir:
+            QMessageBox.warning(self, "缺少任务目录", "译文编辑器需要任务目录")
+            return
+        dlg = get_dialog_class()(Path(task_dir), self)
+        dlg.exec()
+
+    def _open_align(self):
+        from app.ui.main_window import MainWindow
+        self._align_win = MainWindow()
+        self._align_win.show()
+
+    def _open_task_dir(self):
+        d = self.taskdir_edit.text().strip()
+        if not d:
+            return
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", d])
+        else:
+            subprocess.Popen(["xdg-open", d])
