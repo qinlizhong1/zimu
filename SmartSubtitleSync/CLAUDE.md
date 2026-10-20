@@ -38,3 +38,8 @@
   brew link ffmpeg-full`。常规 brew `ffmpeg` formula **不含 libass**，勿切换。
 - av 锁定 `>=14,<15`（faster-whisper 1.2.1 需要 metadata_errors）。
 - 中文 TTS 用 `say -v Tingting`（不支持 `-o /dev/null`，探测用临时文件）。
+- 视频工作流 P0 结论（2026-10-21 实测）：edge-tts **7.3.1** 原生内置
+  msedgeservices 新端点，真实合成冒烟通过（v2 venv 里 7.2.8 的手工
+  WSS_URL 补丁可退役，重建环境无需再补）；v2 全部依赖（pydantic/loguru/
+  openai/edge-tts/yt-dlp/pytesseract/qasync 等）在 3.12 与本 venv 共存
+  可解析，av 锁不受影响。
