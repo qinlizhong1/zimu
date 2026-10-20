@@ -129,8 +129,8 @@ def _build_dialog():
                 from app.core.workflow.v2_runner import run_step2
                 from app.ui.workflow_window import WorkflowWorker
                 worker = WorkflowWorker(
-                    lambda p, c: {"video": run_step2(self.model.task_dir,
-                                                     cancel=c)})
+                    lambda p, c, log=None: {"video": run_step2(
+                        self.model.task_dir, cancel=c, on_line=log)})
                 worker.finished_ok.connect(
                     lambda r: QMessageBox.information(
                         self, "完成", f"重配音完成:\n{r.get('video')}"))

@@ -234,3 +234,77 @@ def test_run_step1_defaults_from_config(tmp_path, monkeypatch):
     cmd = " ".join(captured["cmd"])
     assert "--tts-speed-up-limit 1.53" in cmd
     assert "--segment-min 15" in cmd and "--segment-max 35" in cmd
+
+
+def test_zero_exit_with_failure_marker_raises(tmp_path, monkeypatch):
+    # v2 CLI 吞异常后 exit 0：编排层须识别失败标记行，不误判成功
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["Video Translator v0.1.0",
+                             "Downloading to: ...",
+                             "Download failed: HTTP Error 403: Forbidden"])
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    with pytest.raises(WorkflowError) as ei:
+        run_step1("https://x", tmp_path)
+    assert "Download failed" in str(ei.value)
+
+
+def test_pipeline_error_marker_raises_with_tail(tmp_path, monkeypatch):
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["Step 5/6: TTS...",
+                             "Pipeline error: DeepSeek API key missing"])
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    with pytest.raises(WorkflowError) as ei:
+        run_step1("https://x", tmp_path)
+    assert "DeepSeek API key missing" in str(ei.value)
+
+
+def test_unsupported_url_marker_shows_real_reason(tmp_path, monkeypatch):
+    # URL 不支持被 v2 打印后 exit 0：报错须是真实原因而非"缺 _zh.mp4"
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["Video Translator v0.1.0",
+                             "Error: Unsupported URL. Supported platforms: ..."])
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    (tmp_path / "output").mkdir(parents=True)
+    with pytest.raises(WorkflowError) as ei:
+        run_step1("https://x", tmp_path)
+    assert "Unsupported URL" in str(ei.value)  # 真实原因可见
+    assert "_zh.mp4" not in str(ei.value)  # 不再误指"需先完成步骤②"
+
+
+def test_on_line_callback_receives_stdout(tmp_path, monkeypatch):
+    got = []
+
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["line-a", "line-b"])
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    task = _mk_task(tmp_path)
+    run_step1("https://x", task, on_line=got.append)
+    assert got == ["line-a", "line-b"]

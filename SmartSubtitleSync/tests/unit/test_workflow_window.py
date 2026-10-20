@@ -48,7 +48,7 @@ def test_window_two_entry_cards(qapp, tmp_path):
 
 
 def test_worker_forwards_progress_and_result(qapp):
-    def fake(progress, cancel):
+    def fake(progress, cancel, log=None):
         progress(0.4)
         progress(1.0)
         return {"video": Path("/tmp/x.mp4")}
@@ -65,7 +65,7 @@ def test_worker_forwards_progress_and_result(qapp):
 
 
 def test_worker_error_signal(qapp):
-    def boom(progress, cancel):
+    def boom(progress, cancel, log=None):
         raise RuntimeError("venv 缺失，请设置 TRANSFER_VENV_PYTHON")
 
     w = WorkflowWorker(boom)
@@ -79,7 +79,7 @@ def test_worker_error_signal(qapp):
 def test_step1_button_runs_injected_fn(qapp, tmp_path):
     calls = {}
 
-    def fake_step1(progress, cancel):
+    def fake_step1(progress, cancel, log=None):
         calls["ran"] = True
         progress(1.0)
         return {"video": tmp_path / "out.mp4"}
@@ -92,7 +92,7 @@ def test_step1_button_runs_injected_fn(qapp, tmp_path):
 
 
 def test_step_error_shows_in_log(qapp, tmp_path):
-    def boom(progress, cancel):
+    def boom(progress, cancel, log=None):
         raise RuntimeError("v2 命令失败（退出码 3）")
 
     win = make_window(tmp_path, step1_fn=boom)
@@ -105,7 +105,7 @@ def test_step_error_shows_in_log(qapp, tmp_path):
 def test_running_disables_buttons(qapp, tmp_path):
     started = threading.Event()
 
-    def slow(progress, cancel):
+    def slow(progress, cancel, log=None):
         started.set()
         cancel.wait(timeout=5)
         return {}

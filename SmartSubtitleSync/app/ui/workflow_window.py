@@ -20,6 +20,7 @@ from app.core.workflow.v2_runner import run_step1, run_step2
 
 class WorkflowWorker(QThread):
     progress = Signal(float)
+    log = Signal(str)
     finished_ok = Signal(object)
     failed = Signal(str)
 
@@ -33,7 +34,8 @@ class WorkflowWorker(QThread):
 
     def run(self):
         try:
-            result = self._fn(self._emit_progress, self.cancel_event)
+            result = self._fn(self._emit_progress, self.cancel_event,
+                              self._emit_log)
         except Exception as ex:
             self.failed.emit(str(ex))
             return
@@ -42,17 +44,23 @@ class WorkflowWorker(QThread):
     def _emit_progress(self, frac):
         self.progress.emit(frac)
 
+    def _emit_log(self, line):
+        self.log.emit(str(line))
+
 
 def _default_step_fns():
     def step1(url: str, task_dir: Path):
-        return lambda p, c: {"video": run_step1(url, Path(task_dir), cancel=c)}
+        return lambda p, c, log=None: {"video": run_step1(
+            url, Path(task_dir), cancel=c, on_line=log)}
 
     def step2(task_dir: Path):
-        return lambda p, c: {"video": run_step2(Path(task_dir), cancel=c)}
+        return lambda p, c, log=None: {"video": run_step2(
+            Path(task_dir), cancel=c, on_line=log)}
 
     def step3(task_dir: Path):
         from app.core.workflow.embed import run_embed
-        return lambda p, c: run_embed(Path(task_dir), progress=p, cancel=c)
+        return lambda p, c, log=None: run_embed(
+            Path(task_dir), progress=p, cancel=c)
 
     return step1, step2, step3
 
@@ -187,6 +195,7 @@ class WorkflowWindow(QMainWindow):
         self.worker = WorkflowWorker(fn)
         self.worker.progress.connect(
             lambda f: self.progress.setValue(int(f * 100)))
+        self.worker.log.connect(self._log)
         self.worker.finished_ok.connect(self._on_done)
         self.worker.failed.connect(self._on_fail)
         self._log(f"步骤{'①②③'[which - 1]} 开始…")

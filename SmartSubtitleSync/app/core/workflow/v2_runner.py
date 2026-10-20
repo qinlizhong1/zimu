@@ -40,12 +40,26 @@ def _read_all(stream) -> str:
     return ""
 
 
-def _run_v2(args: list[str], cwd: Path, cancel: threading.Event | None) -> None:
+# v2 CLI 吞异常后仍 exit 0 的失败标记行（main.py 各 except/print 分支）
+_FAILURE_MARKERS = ("Download failed:", "Pipeline error:", "Error:")
+
+
+def _run_v2(args: list[str], cwd: Path, cancel: threading.Event | None,
+            on_line=None) -> None:
     cmd = [v2_python(), "-m", "video_translator.app.main", *args]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, cwd=str(cwd))
     assert proc.stdout is not None
-    for _line in proc.stdout:
+    tail: list[str] = []          # 最近 20 行，出错时给用户看真实原因
+    markers: list[str] = []
+    for line in proc.stdout:
+        line = line.rstrip()
+        tail.append(line)
+        del tail[:-20]
+        if any(line.startswith(m) for m in _FAILURE_MARKERS):
+            markers.append(line)
+        if on_line is not None:
+            on_line(line)
         if cancel is not None and cancel.is_set():
             proc.terminate()
             try:
@@ -55,8 +69,12 @@ def _run_v2(args: list[str], cwd: Path, cancel: threading.Event | None) -> None:
             raise WorkflowError("已取消")
     proc.wait()
     if proc.returncode != 0:
-        tail = _read_all(proc.stderr)[-300:]
-        raise WorkflowError(f"v2 命令失败（退出码 {proc.returncode}）: {tail}")
+        raise WorkflowError(
+            f"v2 命令失败（退出码 {proc.returncode}）: "
+            f"{_read_all(proc.stderr)[-200:]}" + " | ".join(tail[-5:]))
+    if markers:
+        raise WorkflowError(f"v2 执行失败: {markers[-1]}（输出尾部: "
+                            f"{' | '.join(tail[-5:])}）")
 
 
 def _newest_zh_video(task_dir: Path) -> Path:
@@ -95,7 +113,8 @@ def _workflow_params(**overrides) -> dict:
 
 
 def run_step1(url_or_file, task_dir: Path, python: str | None = None,
-              cancel: threading.Event | None = None, **params) -> Path:
+              cancel: threading.Event | None = None, on_line=None,
+              **params) -> Path:
     """步骤①：下载/导入 → 翻译配音（--subtitle-mode none）。返回配音成片。"""
     if python is not None:
         os.environ["TRANSFER_VENV_PYTHON"] = python
@@ -108,12 +127,13 @@ def run_step1(url_or_file, task_dir: Path, python: str | None = None,
              "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
              "--segment-min", str(p["segment_min"]),
              "--segment-max", str(p["segment_max"])],
-            V2_PACKAGE_DIR, cancel)
+            V2_PACKAGE_DIR, cancel, on_line)
     return _newest_zh_video(task_dir)
 
 
 def run_step2(task_dir: Path, python: str | None = None,
-              cancel: threading.Event | None = None, **params) -> Path:
+              cancel: threading.Event | None = None, on_line=None,
+              **params) -> Path:
     """步骤②：增量重合成（--compose-only，cwd=任务目录，v2 数据目录约定）。
 
     compose-only 复用既有分段，segment_min/max 不参与。
@@ -126,5 +146,5 @@ def run_step2(task_dir: Path, python: str | None = None,
     _run_v2([str(video), "--compose-only",
              "--tts-engine", str(p["tts_engine"]),
              "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
-             "--subtitle-mode", "none"], task_dir, cancel)
+             "--subtitle-mode", "none"], task_dir, cancel, on_line)
     return _newest_zh_video(task_dir)
