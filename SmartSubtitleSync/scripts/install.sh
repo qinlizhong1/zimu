@@ -51,6 +51,7 @@ say "步骤 4/5: 创建 venv 并安装锁定依赖"
 cd "$ROOT"
 run uv venv --python 3.12 .venv
 run uv pip install --python .venv/bin/python -r requirements.txt
+run uv pip install --python .venv/bin/python -e video_translator
 
 say "步骤 5/5: 关键模块 import 自检"
 if [ "$DRY_RUN" = "--dry-run" ]; then

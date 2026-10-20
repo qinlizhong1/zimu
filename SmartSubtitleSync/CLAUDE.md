@@ -50,6 +50,10 @@
   sys.executable，TRANSFER_VENV_PYTHON 可覆盖。双配置体系：翻译链读 v2
   yaml+env（~/.video_translator/config.yaml、DEEPSEEK_API_KEY），字幕链读
   本项目 json。
+- **环境重建必做**：`uv pip install -r requirements.txt` 之后还要
+  `uv pip install -e video_translator`（子树包 editable 安装——步骤②的
+  cwd 是任务目录，不装包则 ModuleNotFoundError；已有真实子进程冒烟测试
+  tests/integration/test_v2_import_smoke.py 钉住）
 - 视频工作流 P0 结论（2026-10-21 实测）：edge-tts **7.3.1** 原生内置
   msedgeservices 新端点，真实合成冒烟通过（v2 venv 里 7.2.8 的手工
   WSS_URL 补丁可退役，重建环境无需再补）；v2 全部依赖（pydantic/loguru/
