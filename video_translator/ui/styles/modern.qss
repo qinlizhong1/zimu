@@ -1,0 +1,181 @@
+/* === Video Translator — Modern Dark Theme === */
+
+QMainWindow {
+    background-color: #1a1a2e;
+    color: #e0e0e0;
+}
+
+QWidget {
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 13px;
+}
+
+/* === Menu Bar === */
+QMenuBar {
+    background-color: #0f0f23;
+    color: #ccc;
+    border-bottom: 1px solid #2a2a4a;
+}
+QMenuBar::item:selected {
+    background-color: #533483;
+}
+QMenu {
+    background-color: #16213e;
+    color: #ccc;
+    border: 1px solid #2a2a4a;
+}
+QMenu::item:selected {
+    background-color: #533483;
+}
+
+/* === Panels === */
+QFrame#videoPanel, QFrame#editorPanel, QFrame#settingsPanel {
+    background-color: #16213e;
+    border: 1px solid #2a2a4a;
+    border-radius: 6px;
+}
+
+/* === Table (Subtitle Editor) === */
+QTableView {
+    background-color: #16213e;
+    alternate-background-color: #1a1a4a;
+    color: #e0e0e0;
+    gridline-color: #2a2a4a;
+    selection-background-color: #533483;
+    border: 1px solid #2a2a4a;
+    border-radius: 4px;
+}
+QTableView::item {
+    padding: 6px;
+}
+QHeaderView::section {
+    background-color: #0f0f23;
+    color: #aaa;
+    border: none;
+    border-bottom: 1px solid #2a2a4a;
+    padding: 6px;
+    font-weight: bold;
+}
+
+/* === Text Edit === */
+QTextEdit, QPlainTextEdit {
+    background-color: #0f0f23;
+    color: #e0e0e0;
+    border: 1px solid #2a2a4a;
+    border-radius: 4px;
+    padding: 8px;
+}
+
+/* === ComboBox (Engine Selector) === */
+QComboBox {
+    background-color: #0f0f23;
+    color: #e0e0e0;
+    border: 1px solid #2a2a4a;
+    border-radius: 4px;
+    padding: 6px 10px;
+}
+QComboBox:hover {
+    border-color: #533483;
+}
+QComboBox QAbstractItemView {
+    background-color: #16213e;
+    selection-background-color: #533483;
+}
+
+/* === Slider === */
+QSlider::groove:horizontal {
+    background: #2a2a4a;
+    height: 4px;
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    background: #533483;
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+QSlider::sub-page:horizontal {
+    background: #00b4d8;
+}
+
+/* === Buttons === */
+QPushButton {
+    background-color: #533483;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    padding: 8px 16px;
+    font-weight: bold;
+}
+QPushButton:hover {
+    background-color: #6b44b3;
+}
+QPushButton:pressed {
+    background-color: #3e2763;
+}
+QPushButton:disabled {
+    background-color: #2a2a4a;
+    color: #666;
+}
+
+/* === Progress Bar === */
+QProgressBar {
+    background-color: #16213e;
+    border: 1px solid #2a2a4a;
+    border-radius: 4px;
+    height: 8px;
+    text-align: center;
+}
+QProgressBar::chunk {
+    background-color: #00b4d8;
+    border-radius: 3px;
+}
+
+/* === Labels === */
+QLabel {
+    color: #ccc;
+}
+QLabel#sectionTitle {
+    color: #aaa;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+/* === Scrollbar === */
+QScrollBar:vertical {
+    background: #16213e;
+    width: 8px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical {
+    background: #3a3a5a;
+    border-radius: 4px;
+    min-height: 30px;
+}
+
+/* === Splitter === */
+QSplitter::handle {
+    background-color: #2a2a4a;
+}
+QSplitter::handle:horizontal {
+    width: 2px;
+}
+QSplitter::handle:vertical {
+    height: 2px;
+}
+
+/* === Status Bar / Control Bar === */
+QStatusBar {
+    background-color: #0f0f23;
+    color: #aaa;
+    border-top: 1px solid #2a2a4a;
+}
+
+/* === Toolbar === */
+QToolBar {
+    background-color: #0f0f23;
+    border-bottom: 1px solid #2a2a4a;
+    spacing: 8px;
+}

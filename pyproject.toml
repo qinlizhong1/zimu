@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video_translator"
+version = "0.1.0"
+description = "Desktop video translation tool — English to Chinese"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.5",
+    "pydantic-settings>=2.1",
+    "aiosqlite>=0.20",
+    "loguru>=0.7",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+asr = ["faster-whisper>=1.0"]
+translate = ["openai>=1.0"]
+tts = ["edge-tts>=6.1", "pypinyin>=0.51"]
+download = ["yt-dlp>=2024.1"]
+subtitle-removal = ["pytesseract>=0.3", "Pillow>=10"]
+audio = ["librosa>=0.10"]
+ui = ["pyside6>=6.6", "qasync>=0.27"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-cov>=4.0"]
+
+[tool.setuptools.packages.find]
+include = ["video_translator*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
