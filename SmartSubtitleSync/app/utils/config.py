@@ -23,6 +23,7 @@ class QualityThresholds:
 class AppConfig:
     quality_thresholds: QualityThresholds = field(default_factory=QualityThresholds)
     aligner: dict = field(default_factory=dict)
+    workflow: dict = field(default_factory=dict)
     asr: dict = field(default_factory=dict)
     segment: dict = field(default_factory=dict)
     burn: dict = field(default_factory=dict)
@@ -49,7 +50,8 @@ def load_config(path: Path | None = None) -> AppConfig:
             mms=q.get("mms", {}), whisper=q.get("whisper", {}),
             calibration=q.get("calibration",
                               {"mms": "uncalibrated", "whisper": "uncalibrated"})),
-        aligner=data.get("aligner", {}), asr=data.get("asr", {}),
+        aligner=data.get("aligner", {}), workflow=data.get("workflow", {}),
+        asr=data.get("asr", {}),
         segment=data.get("segment", {}), burn=data.get("burn", {}),
         output=data.get("output", {}),
     )
@@ -62,7 +64,8 @@ def save_config(cfg: AppConfig, path: Path) -> None:
             "whisper": cfg.quality_thresholds.whisper,
             "calibration": cfg.quality_thresholds.calibration,
         },
-        "aligner": cfg.aligner, "asr": cfg.asr, "segment": cfg.segment,
+        "aligner": cfg.aligner, "workflow": cfg.workflow,
+        "asr": cfg.asr, "segment": cfg.segment,
         "burn": cfg.burn, "output": cfg.output,
     }
     Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False),

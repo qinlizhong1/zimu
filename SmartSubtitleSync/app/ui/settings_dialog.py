@@ -95,6 +95,20 @@ def _build_dialog():
             out_row.addWidget(self.keep_mid)
             form.addRow("输出:", out_row)
 
+            wf_row = QHBoxLayout()
+            self.wf_engine = QComboBox()
+            self.wf_engine.addItems(["edge-tts", "chat-tts", "cosyvoice"])
+            self.wf_engine.setCurrentText(cfg.workflow.get("tts_engine", "edge-tts"))
+            self.wf_speed = QDoubleSpinBox()
+            self.wf_speed.setRange(1.0, 2.5)
+            self.wf_speed.setSingleStep(0.01)
+            self.wf_speed.setValue(cfg.workflow.get("tts_speed_up_limit", 1.53))
+            wf_row.addWidget(QLabel("TTS 引擎:"))
+            wf_row.addWidget(self.wf_engine)
+            wf_row.addWidget(QLabel("变速上限:"))
+            wf_row.addWidget(self.wf_speed)
+            form.addRow("翻译工作流:", wf_row)
+
             btns = QDialogButtonBox(QDialogButtonBox.Save
                                     | QDialogButtonBox.Cancel)
             btns.accepted.connect(self._save)
@@ -118,6 +132,9 @@ def _build_dialog():
                 "outline_color": self.outline_color.text(),
                 "outline_width": self.outline_width.value(),
                 "margin_v": self.margin_v.value(), "crf": self.crf.value()})
+            self.cfg.workflow.update({
+                "tts_engine": self.wf_engine.currentText(),
+                "tts_speed_up_limit": self.wf_speed.value()})
             self.cfg.output.update({
                 "generate_srt": self.gen_srt.isChecked(),
                 "keep_intermediates": self.keep_mid.isChecked()})

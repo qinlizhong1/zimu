@@ -78,25 +78,53 @@ def _newest_source_video(task_dir: Path) -> Path:
     return vids[-1]
 
 
+def _workflow_params(**overrides) -> dict:
+    """工作流透传参数：显式 kwargs > config.workflow > 内置默认。"""
+    from app.utils.config import load_config
+
+    wf = load_config().workflow if hasattr(load_config(), "workflow") else {}
+    wf = wf or {}
+    defaults = {
+        "tts_engine": wf.get("tts_engine", "edge-tts"),
+        "tts_speed_up_limit": wf.get("tts_speed_up_limit", 1.53),
+        "segment_min": wf.get("segment_min", 15),
+        "segment_max": wf.get("segment_max", 35),
+    }
+    defaults.update({k: v for k, v in overrides.items() if v is not None})
+    return defaults
+
+
 def run_step1(url_or_file, task_dir: Path, python: str | None = None,
-              cancel: threading.Event | None = None) -> Path:
+              cancel: threading.Event | None = None, **params) -> Path:
     """步骤①：下载/导入 → 翻译配音（--subtitle-mode none）。返回配音成片。"""
     if python is not None:
         os.environ["TRANSFER_VENV_PYTHON"] = python
+    p = _workflow_params(**params)
     task_dir = Path(task_dir)
     task_dir.mkdir(parents=True, exist_ok=True)
     _run_v2([str(url_or_file), "-o", str(task_dir),
-             "--subtitle-mode", "none"], V2_PACKAGE_DIR, cancel)
+             "--subtitle-mode", "none",
+             "--tts-engine", str(p["tts_engine"]),
+             "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
+             "--segment-min", str(p["segment_min"]),
+             "--segment-max", str(p["segment_max"])],
+            V2_PACKAGE_DIR, cancel)
     return _newest_zh_video(task_dir)
 
 
 def run_step2(task_dir: Path, python: str | None = None,
-              cancel: threading.Event | None = None) -> Path:
-    """步骤②：增量重合成（--compose-only，cwd=任务目录，v2 数据目录约定）。"""
+              cancel: threading.Event | None = None, **params) -> Path:
+    """步骤②：增量重合成（--compose-only，cwd=任务目录，v2 数据目录约定）。
+
+    compose-only 复用既有分段，segment_min/max 不参与。
+    """
     if python is not None:
         os.environ["TRANSFER_VENV_PYTHON"] = python
+    p = _workflow_params(**params)
     task_dir = Path(task_dir)
     video = _newest_source_video(task_dir)
-    _run_v2([str(video), "--compose-only", "--tts-engine", "edge-tts",
+    _run_v2([str(video), "--compose-only",
+             "--tts-engine", str(p["tts_engine"]),
+             "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
              "--subtitle-mode", "none"], task_dir, cancel)
     return _newest_zh_video(task_dir)

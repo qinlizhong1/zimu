@@ -167,3 +167,70 @@ def test_missing_zh_video_after_step1_raises(tmp_path, monkeypatch):
     with pytest.raises(WorkflowError) as ei:
         run_step1("https://youtu.be/x", tmp_path)
     assert "_zh.mp4" in str(ei.value)
+
+
+def _ok_popen(monkeypatch, captured):
+    def fake_popen(cmd, **kw):
+        captured["cmd"] = cmd
+        captured["cwd"] = kw.get("cwd")
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe()
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+
+
+def _mk_task(tmp_path):
+    task = tmp_path / "t"
+    (task / "downloads").mkdir(parents=True)
+    (task / "downloads" / "input.mp4").write_bytes(b"v")
+    (task / "output").mkdir(parents=True)
+    (task / "output" / "demo_zh.mp4").write_bytes(b"m")
+    return task
+
+
+def test_run_step1_forwards_workflow_params(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    run_step1("https://x", _mk_task(tmp_path),
+              segment_min=10, segment_max=40,
+              tts_speed_up_limit=1.53, tts_engine="edge-tts")
+    cmd = " ".join(captured["cmd"])
+    assert "--segment-min 10" in cmd
+    assert "--segment-max 40" in cmd
+    assert "--tts-speed-up-limit 1.53" in cmd
+    assert "--tts-engine edge-tts" in cmd
+
+
+def test_run_step2_forwards_tts_params_only(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    run_step2(_mk_task(tmp_path), tts_speed_up_limit=1.53,
+              tts_engine="edge-tts")
+    cmd = " ".join(captured["cmd"])
+    assert "--tts-speed-up-limit 1.53" in cmd
+    assert "--tts-engine edge-tts" in cmd
+    assert "--segment-min" not in cmd  # compose-only 复用既有分段
+
+
+def test_workflow_config_defaults():
+    import json
+    from app.utils.paths import PROJECT_ROOT
+    cfg = json.loads((PROJECT_ROOT / "resources" / "default_config.json")
+                     .read_text(encoding="utf-8"))
+    wf = cfg["workflow"]
+    assert wf["tts_speed_up_limit"] == 1.53  # 用户实测工作值
+    assert wf["tts_engine"] == "edge-tts"
+    assert wf["segment_min"] == 15 and wf["segment_max"] == 35
+
+
+def test_run_step1_defaults_from_config(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    run_step1("https://x", _mk_task(tmp_path))  # 不传 kwargs → 读配置默认
+    cmd = " ".join(captured["cmd"])
+    assert "--tts-speed-up-limit 1.53" in cmd
+    assert "--segment-min 15" in cmd and "--segment-max 35" in cmd

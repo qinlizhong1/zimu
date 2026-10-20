@@ -26,6 +26,12 @@
       "max_gap_seconds": 30.0
     }
   },
+  "workflow": {
+    "tts_engine": "edge-tts",
+    "tts_speed_up_limit": 1.53,
+    "segment_min": 15,
+    "segment_max": 35
+  },
   "asr": {
     "model_size": "small",
     "compute_type": "int8"
