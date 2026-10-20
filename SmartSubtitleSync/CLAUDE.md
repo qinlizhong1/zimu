@@ -5,6 +5,11 @@
 - `app/core/` 纯逻辑核心（无 Qt 依赖）：normalizer→romanizer 映射链、双引擎
   （ctc_aligner/speech_recognizer/text_aligner）、aligner_service 状态机、
   切分/SRT/烧录/验证、task_manager、quality/report。
+- `app/core/workflow/` 三步工作流编排：v2_runner（步骤①②子进程调 v2 CLI）、
+  window_bridge（配音窗口→切分，段边界硬断点、段内 window-char-proportional）、
+  embed（步骤③：切分→SRT→烧录→验证→报告，产物 subs/<stem>_final.*）。
+- `video_translator/` transfer_vedio_v2 子树（独立包+自带 tests，原样不动；
+  例外：download_service 加了 future annotations 修 3.12 导入崩溃）。
 - `app/ui/` PySide6 薄层：main_window/worker/subtitle_editor/settings_dialog。
   可测逻辑一律下沉 core（EditorModel 模式）。
 - `tests/` unit（无模型）/ integration（模型或 ffmpeg）/ faults（故障注入）。
@@ -27,6 +32,8 @@
 ```bash
 .venv/bin/pytest tests -q                        # 全量（模型已缓存 ~100s）
 .venv/bin/pytest tests -m "not model" -q         # 快速
+.venv/bin/python -m pytest video_translator/tests -q   # v2 子树套件（在 video_translator/ 下跑）
+.venv/bin/python scripts/embed_subtitles.py <任务目录> # 工作流步骤③
 .venv/bin/python scripts/run_test_report.py      # 实测报告（禁手改数值）
 ```
 
@@ -38,6 +45,11 @@
   brew link ffmpeg-full`。常规 brew `ffmpeg` formula **不含 libass**，勿切换。
 - av 锁定 `>=14,<15`（faster-whisper 1.2.1 需要 metadata_errors）。
 - 中文 TTS 用 `say -v Tingting`（不支持 `-o /dev/null`，探测用临时文件）。
+- v2 子树历史经 subtree 合入（快照 be88609）；v2 原仓库保留独立开发，
+  zimu 内改动不回传。步骤①②经子进程调 v2 CLI（崩溃隔离），默认解释器
+  sys.executable，TRANSFER_VENV_PYTHON 可覆盖。双配置体系：翻译链读 v2
+  yaml+env（~/.video_translator/config.yaml、DEEPSEEK_API_KEY），字幕链读
+  本项目 json。
 - 视频工作流 P0 结论（2026-10-21 实测）：edge-tts **7.3.1** 原生内置
   msedgeservices 新端点，真实合成冒烟通过（v2 venv 里 7.2.8 的手工
   WSS_URL 补丁可退役，重建环境无需再补）；v2 全部依赖（pydantic/loguru/

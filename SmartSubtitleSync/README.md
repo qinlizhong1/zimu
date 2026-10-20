@@ -22,6 +22,17 @@ cd SmartSubtitleSync
 
 ## 使用
 
+### 视频翻译工作流（三步，每步手工触发）
+
+1. **① 下载翻译配音**：贴 URL（YouTube/B站/X/TikTok）或本地视频 + 任务目录 → 点按钮。产出 `output/*_zh.mp4`（无中文字幕）。CLI：
+   `python -m video_translator.app.main <url> -o <任务目录> --subtitle-mode none`（在 `video_translator/` 下）
+2. **② 润色译文重配音**：界面"打开译文编辑器"改译文 → 保存并重新配音（只重合成改动段）；或改 `output/input_zh.json` 后在任务目录跑 `--compose-only`
+3. **③ 嵌入中文字幕**：一键 → `subs/<名>_final.mp4 + _final.srt + _final_report.json`。CLI：`python scripts/embed_subtitles.py <任务目录>`
+
+时间戳直接用配音时段窗口（不重跑对齐）；字号按画面宽 5% 自适应，横竖屏一致。
+
+### 讲稿对齐（原模式）
+
 1. 主窗口选择 视频 / 讲稿（UTF-8 或 UTF-8-BOM 文本）/ 输出目录 → 开始。
 2. 管线：探测 → 提取音频 → 对齐（主备引擎八状态机）→ 切分 → SRT → 烧录 → 验证。
 3. 输出目录产物：`<name>.srt`、`<name>_subtitled.mp4`、`<name>_alignment_report.json`。

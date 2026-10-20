@@ -6,7 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `需求.txt` / `方案改进v1.txt` / `设计文档改进点.txt` — 原始需求与改进要求（验收以需求 §十九 15 条为准）
 - `docs/superpowers/specs/` — 设计 spec（权威，实现冲突以它裁决）；`docs/superpowers/plans/` — 实施计划
-- `SmartSubtitleSync/` — 全部代码（子目录有自己的 CLAUDE.md，含硬约束与环境事实）
+- `SmartSubtitleSync/` — 全部代码（子目录有自己的 CLAUDE.md，含硬约束与环境事实）。
+  含 `video_translator/` 子树（视频翻译配音，原 transfer_vedio_v2 快照）与
+  三步工作流（下载翻译配音→人工润色→嵌入中文字幕），详见子目录 CLAUDE.md
 - `.superpowers/sdd/` — 执行台账（Ruling 记录了所有对计划的偏离及理由）
 
 ## 常用命令（均在 SmartSubtitleSync/ 下执行，venv 为 uv 创建）
