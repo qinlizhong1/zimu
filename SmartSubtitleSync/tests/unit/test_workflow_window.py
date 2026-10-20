@@ -88,7 +88,8 @@ def test_step1_button_runs_injected_fn(qapp, tmp_path):
     win._launch_step(1)
     _wait_done(win, qapp)
     assert calls.get("ran") is True
-    assert win.result_label.text().endswith("out.mp4")
+    assert "out.mp4" in win.log_view.toPlainText()  # 产物在日志
+    assert "①" in win.result_label.text()           # 状态区自动刷新
 
 
 def test_step_error_shows_in_log(qapp, tmp_path):
@@ -130,3 +131,32 @@ def test_open_editor_missing_json_shows_warning(qapp, tmp_path, monkeypatch):
     win = make_window(tmp_path)  # 任务目录无 output/*_zh.json
     win._open_editor()
     assert calls  # 弹了提示
+
+
+def test_clear_button_refreshes_status(qapp, tmp_path):
+    from PySide6.QtWidgets import QPushButton
+    win = make_window(tmp_path)
+    assert hasattr(win, "btn_clear")
+    win._log("旧日志行一")
+    win._log("旧日志行二")
+    win._clear_and_refresh()
+    assert win.log_view.toPlainText() == ""      # 清屏
+    text = win.result_label.text()
+    assert "①" in text and "②" in text and "③" in text  # 状态三行
+    assert "未开始" in text                       # 空任务目录的真实状态
+
+
+def test_clear_button_status_detects_step1(tmp_path, qapp):
+    import json
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    (out / "input_zh.mp4").write_bytes(b"v")
+    (out / "input_zh.json").write_text(json.dumps([
+        {"index": 1, "start": 0.0, "end": 9.0, "text": "en",
+         "translation": "你好"}], ensure_ascii=False), encoding="utf-8")
+    (out / "input_original.json").write_text('{"0": "你好"}', encoding="utf-8")
+    win = make_window(tmp_path)  # taskdir 指向 task
+    win._clear_and_refresh()
+    text = win.result_label.text()
+    assert "input_zh.mp4" in text and "已同步" in text

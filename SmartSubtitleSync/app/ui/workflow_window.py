@@ -123,8 +123,10 @@ class WorkflowWindow(QMainWindow):
         row_btn = QHBoxLayout()
         self.cancel_btn = QPushButton("取消")
         self.open_btn = QPushButton("打开任务目录")
+        self.btn_clear = QPushButton("清屏并刷新状态")
         row_btn.addWidget(self.cancel_btn)
         row_btn.addWidget(self.open_btn)
+        row_btn.addWidget(self.btn_clear)
         lv.addLayout(row_btn)
 
         # ---- 右卡片：讲稿对齐（原模式） ----
@@ -150,6 +152,7 @@ class WorkflowWindow(QMainWindow):
         self.btn_align.clicked.connect(self._open_align)
         self.cancel_btn.clicked.connect(self.cancel)
         self.open_btn.clicked.connect(self._open_task_dir)
+        self.btn_clear.clicked.connect(self._clear_and_refresh)
 
     # ---- 输入 ----
     def _pick_file(self):
@@ -210,12 +213,33 @@ class WorkflowWindow(QMainWindow):
         for b in (self.btn_step1, self.btn_step2, self.btn_step3):
             b.setEnabled(True)
 
+    def _refresh_status(self):
+        """只读扫描任务目录，更新状态区（不动日志/进度）。"""
+        from app.core.workflow.task_status import format_status, scan_task_status
+        task_dir = self.taskdir_edit.text().strip()
+        if not task_dir:
+            return
+        try:
+            self.result_label.setText(
+                format_status(scan_task_status(Path(task_dir))))
+        except Exception as ex:
+            self.result_label.setText(f"状态扫描失败: {ex}")
+
+    def _clear_and_refresh(self):
+        """清屏 + 刷新三步真实状态（随时可点，不影响运行中的任务）。"""
+        self.log_view.clear()
+        self.progress.setValue(0)
+        if not self.taskdir_edit.text().strip():
+            self.result_label.setText("请先填写任务目录")
+            return
+        self._refresh_status()
+
     def _on_done(self, result: dict):
         self._restore_buttons()
         self.progress.setValue(100)
         video = result.get("video") or (result.get("srt") if isinstance(result, dict) else None)
-        self.result_label.setText(f"产物: {video}" if video else "完成")
         self._log(f"完成: {video or result}")
+        self._refresh_status()  # 完成后刷新状态区（产物路径保留在日志）
 
     def _on_fail(self, msg: str):
         self._restore_buttons()
