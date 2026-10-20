@@ -21,7 +21,7 @@ def test_v2_python_missing_env_raises_with_guidance(tmp_path, monkeypatch):
 def test_v2_python_default_path(monkeypatch):
     monkeypatch.delenv("TRANSFER_VENV_PYTHON", raising=False)
     p = v2_python()
-    assert p.endswith(".venv/bin/python")
+    assert p.endswith((".venv/bin/python", ".venv/bin/python3"))
 
 
 class FakePopen:

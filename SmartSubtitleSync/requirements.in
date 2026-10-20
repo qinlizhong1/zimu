@@ -9,3 +9,18 @@ av>=14,<15  # faster-whisper 1.2.1 使用 metadata_errors，PyAV 15+ 已移除�
 PySide6>=6.7
 torchaudio>=2.4
 soundfile>=0.12
+
+# 视频工作流（video_translator 子树）依赖
+pydantic>=2.5
+pydantic-settings>=2.1
+aiosqlite>=0.20
+loguru>=0.7
+pyyaml>=6.0
+openai>=1.0
+edge-tts==7.3.1  # 已内置 msedgeservices 端点（P0 验证），勿用 7.2.x
+pypinyin>=0.51
+yt-dlp>=2024.1
+pytesseract>=0.3
+Pillow>=10
+qasync>=0.27
+pytest-asyncio>=0.23  # 统一环境下跑 v2 测试套件

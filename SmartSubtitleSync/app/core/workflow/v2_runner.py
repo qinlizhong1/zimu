@@ -1,16 +1,16 @@
 """三步工作流的 v2 子进程编排（设计 §6.1：步骤①②经 CLI 子进程，薄壳）。
 
-过渡期用 v2 原 venv（Python 3.14，含 edge-tts 补丁）；Task 9 统一后
-TRANSFER_VENV_PYTHON 指向本 venv 或删除覆盖。子进程崩溃不拖垮 GUI。
+统一环境后默认用本 venv（sys.executable）；TRANSFER_VENV_PYTHON 仍可
+覆盖（例如临时切回 v2 独立 venv 调试）。子进程隔离崩溃，不拖垮 GUI。
 """
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
 from app.utils.paths import PROJECT_ROOT
 
-DEFAULT_V2_PYTHON = Path("/Users/doushabao/selftools/transfer_vedio_v2/.venv/bin/python")
 V2_PACKAGE_DIR = PROJECT_ROOT / "video_translator"
 
 
@@ -19,13 +19,13 @@ class WorkflowError(RuntimeError):
 
 
 def v2_python() -> str:
-    """v2 解释器：env TRANSFER_VENV_PYTHON > 默认路径；不存在给修复指引。"""
-    p = Path(os.environ.get("TRANSFER_VENV_PYTHON", "") or DEFAULT_V2_PYTHON)
+    """v2 解释器：env TRANSFER_VENV_PYTHON > 本 venv；不存在给修复指引。"""
+    p = Path(os.environ.get("TRANSFER_VENV_PYTHON", "") or sys.executable)
     if not p.exists():
         raise WorkflowError(
             f"未找到 v2 运行环境: {p}\n"
-            f"指引: 设置环境变量 TRANSFER_VENV_PYTHON 指向 transfer_vedio_v2 "
-            f"的 venv python，或在合并完成统一环境后使用本应用 venv")
+            f"指引: 设置环境变量 TRANSFER_VENV_PYTHON 指向可用 python"
+            f"（默认本应用 venv）")
     return str(p)
 
 
