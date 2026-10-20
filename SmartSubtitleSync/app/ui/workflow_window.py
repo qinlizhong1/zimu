@@ -215,12 +215,17 @@ class WorkflowWindow(QMainWindow):
 
     # ---- 其他入口 ----
     def _open_editor(self):
-        from app.ui.translation_editor import get_dialog_class
+        from app.ui.translation_editor import TranslationModel, get_dialog_class
         task_dir = self.taskdir_edit.text().strip()
         if not task_dir:
             QMessageBox.warning(self, "缺少任务目录", "译文编辑器需要任务目录")
             return
-        dlg = get_dialog_class()(Path(task_dir), self)
+        try:
+            model = TranslationModel(Path(task_dir))
+        except ValueError as ex:
+            QMessageBox.warning(self, "无法打开编辑器", str(ex))
+            return
+        dlg = get_dialog_class()(model, self)
         dlg.exec()
 
     def _open_align(self):

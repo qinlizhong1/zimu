@@ -119,3 +119,14 @@ def test_running_disables_buttons(qapp, tmp_path):
     win.cancel()
     _wait_done(win, qapp)
     assert win.btn_step1.isEnabled()
+
+
+def test_open_editor_missing_json_shows_warning(qapp, tmp_path, monkeypatch):
+    # 步骤①未完成：编辑器打开应弹提示而非槽内静默异常
+    from PySide6.QtWidgets import QMessageBox
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: calls.append(a) or 0))
+    win = make_window(tmp_path)  # 任务目录无 output/*_zh.json
+    win._open_editor()
+    assert calls  # 弹了提示
