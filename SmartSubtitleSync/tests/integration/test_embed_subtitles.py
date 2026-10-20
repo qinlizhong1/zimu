@@ -1,0 +1,93 @@
+# -*- coding: utf-8 -*-
+"""Task 5：步骤③ embed_subtitles（真实烧录）。"""
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from app.core.subtitle_writer import parse_srt
+from app.core.workflow.embed import run_embed
+from app.core.workflow.v2_runner import WorkflowError
+
+
+def make_video(path, seconds=6):
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi",
+         "-i", f"testsrc=duration={seconds}:size=320x240:rate=10",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-shortest", str(path)],
+        check=True, capture_output=True)
+    return path
+
+
+def make_task(tmp_path, with_json=True, with_video=True):
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    if with_video:
+        make_video(out / "demo_zh.mp4")
+    if with_json:
+        (out / "demo_zh.json").write_text(json.dumps([
+            {"index": 1, "start": 0.0, "end": 3.0, "text": "hello cache",
+             "translation": "大家好，今天介绍计算机缓存。", "tts_duration": 2.9},
+            {"index": 2, "start": 3.2, "end": 5.8, "text": "bye cache",
+             "translation": "缓存能显著提升读取速度。", "tts_duration": 2.5},
+        ], ensure_ascii=False), encoding="utf-8")
+    return task
+
+
+@pytest.mark.integration
+def test_run_embed_full(tmp_path):
+    task = make_task(tmp_path)
+    seen = []
+    result = run_embed(task, progress=seen.append)
+    subs = task / "subs"
+    assert result["srt"] == subs / "demo_final.srt"
+    assert result["video"] == subs / "demo_final.mp4"
+    assert result["video"].exists()
+    cues = parse_srt(result["srt"])
+    assert len(cues) >= 2
+    assert cues[0].start == pytest.approx(0.0)
+    assert cues[-1].end <= 6.0
+    assert all("缓存" in c.original_text or "大家好" in c.original_text
+               or "速度" in c.original_text for c in cues)
+    rep = json.loads(result["report"].read_text(encoding="utf-8"))
+    assert rep["timing_source"] == "tts_window"
+    assert rep["data_origin"] in ("synthetic", "real")
+    assert rep["engine"] == "workflow_embed"
+    assert result["verify_errors"] == []
+    assert seen == sorted(seen)
+
+
+def test_run_embed_missing_json_points_to_step2(tmp_path):
+    task = make_task(tmp_path, with_json=False)
+    with pytest.raises(WorkflowError) as ei:
+        run_embed(task)
+    assert "步骤②" in str(ei.value) or "_zh.json" in str(ei.value)
+
+
+def test_run_embed_missing_video_points_to_step2(tmp_path):
+    task = make_task(tmp_path, with_video=False)
+    with pytest.raises(WorkflowError) as ei:
+        run_embed(task)
+    assert "步骤②" in str(ei.value) or "_zh.mp4" in str(ei.value)
+
+
+@pytest.mark.integration
+def test_cli_exit_codes(tmp_path):
+    task = make_task(tmp_path)
+    r = subprocess.run(
+        [".venv/bin/python", "scripts/embed_subtitles.py", str(task)],
+        capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert "demo_final.mp4" in (r.stdout + r.stderr)
+
+    empty = tmp_path / "empty"
+    (empty / "output").mkdir(parents=True)
+    r2 = subprocess.run(
+        [".venv/bin/python", "scripts/embed_subtitles.py", str(empty)],
+        capture_output=True, text=True, timeout=60)
+    assert r2.returncode == 2
+    assert "步骤②" in r2.stderr
