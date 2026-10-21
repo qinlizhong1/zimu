@@ -1,7 +1,9 @@
 """工作台主窗（设计 §6.3）：第一屏两入口并排。
 
 左卡片「视频翻译工作流」：URL/本地视频 + 任务目录 + 三步按钮（各自手工
-触发），进度/取消/日志/产物路径；右卡片「讲稿对齐」打开原主窗口。
+触发），进度/取消/日志/产物路径；右卡片「讲稿对齐」打开原主窗口，
+「汇总.txt」打开任务产物 output/汇总.txt，「视频字幕」用 CotEditor
+打开 output/input_zh.json（未装则退回默认应用）。
 步骤函数可注入（默认为 v2_runner/run_embed 真实实现），测试用 fake。
 """
 import html
@@ -109,8 +111,6 @@ class WorkflowWindow(QMainWindow):
         self.btn_step3 = QPushButton("③ 嵌入中文字幕")
         for b in (self.btn_step1, self.btn_step2, self.btn_step3):
             lv.addWidget(b)
-        self.btn_editor = QPushButton("打开译文编辑器（步骤②改译文）")
-        lv.addWidget(self.btn_editor)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -125,9 +125,11 @@ class WorkflowWindow(QMainWindow):
         self.cancel_btn = QPushButton("取消")
         self.open_btn = QPushButton("打开任务目录")
         self.btn_clear = QPushButton("清屏并刷新状态")
+        self.btn_settings = QPushButton("设置…")
         row_btn.addWidget(self.cancel_btn)
         row_btn.addWidget(self.open_btn)
         row_btn.addWidget(self.btn_clear)
+        row_btn.addWidget(self.btn_settings)
         lv.addLayout(row_btn)
 
         # ---- 右卡片：讲稿对齐（原模式） ----
@@ -138,6 +140,10 @@ class WorkflowWindow(QMainWindow):
         self.btn_align = QPushButton("打开讲稿对齐")
         self.btn_align.setMinimumHeight(60)
         rv.addWidget(self.btn_align)
+        self.btn_summary = QPushButton("汇总.txt")
+        rv.addWidget(self.btn_summary)
+        self.btn_subtitle = QPushButton("视频字幕")
+        rv.addWidget(self.btn_subtitle)
         rv.addStretch(1)
 
         root.addWidget(left, stretch=3)
@@ -149,11 +155,13 @@ class WorkflowWindow(QMainWindow):
         self.btn_step1.clicked.connect(lambda: self._launch_step(1))
         self.btn_step2.clicked.connect(lambda: self._launch_step(2))
         self.btn_step3.clicked.connect(lambda: self._launch_step(3))
-        self.btn_editor.clicked.connect(self._open_editor)
         self.btn_align.clicked.connect(self._open_align)
+        self.btn_summary.clicked.connect(self._open_summary)
+        self.btn_subtitle.clicked.connect(self._open_subtitles)
         self.cancel_btn.clicked.connect(self.cancel)
         self.open_btn.clicked.connect(self._open_task_dir)
         self.btn_clear.clicked.connect(self._clear_and_refresh)
+        self.btn_settings.clicked.connect(self._open_settings)
 
     # ---- 输入 ----
     def _pick_file(self):
@@ -253,18 +261,12 @@ class WorkflowWindow(QMainWindow):
         QMessageBox.warning(self, "步骤失败", msg)
 
     # ---- 其他入口 ----
-    def _open_editor(self):
-        from app.ui.translation_editor import TranslationModel, get_dialog_class
-        task_dir = self.taskdir_edit.text().strip()
-        if not task_dir:
-            QMessageBox.warning(self, "缺少任务目录", "译文编辑器需要任务目录")
-            return
-        try:
-            model = TranslationModel(Path(task_dir))
-        except ValueError as ex:
-            QMessageBox.warning(self, "无法打开编辑器", str(ex))
-            return
-        dlg = get_dialog_class()(model, self)
+    def _open_settings(self):
+        """设置对话框：保存到用户级配置（~/.SmartSubtitleSync/config.json），
+        load_config 默认合并；下一次点击步骤按钮即用新参数。"""
+        from app.ui.settings_dialog import get_settings_dialog_class
+        from app.utils.config import USER_CONFIG_PATH, load_config
+        dlg = get_settings_dialog_class()(load_config(), USER_CONFIG_PATH, self)
         dlg.exec()
 
     def _open_align(self):
@@ -272,11 +274,56 @@ class WorkflowWindow(QMainWindow):
         self._align_win = MainWindow()
         self._align_win.show()
 
+    def _open_summary(self):
+        task_dir = self.taskdir_edit.text().strip()
+        if not task_dir:
+            QMessageBox.warning(self, "缺少任务目录", "请先填写任务目录")
+            return
+        path = Path(task_dir) / "output" / "汇总.txt"
+        if not path.exists():
+            QMessageBox.warning(
+                self, "汇总.txt 不存在",
+                f"未找到 {path}\n请先完成步骤①/②（汇总由翻译配音管线生成）")
+            return
+        self._open_path(path)
+
+    def _open_subtitles(self):
+        task_dir = self.taskdir_edit.text().strip()
+        if not task_dir:
+            QMessageBox.warning(self, "缺少任务目录", "请先填写任务目录")
+            return
+        path = Path(task_dir) / "output" / "input_zh.json"
+        if not path.exists():
+            QMessageBox.warning(
+                self, "input_zh.json 不存在",
+                f"未找到 {path}\n请先完成步骤①（分段译文由翻译配音管线生成）")
+            return
+        self._open_in_coteditor(path)
+
     def _open_task_dir(self):
         d = self.taskdir_edit.text().strip()
         if not d:
             return
+        self._open_path(Path(d))
+
+    @staticmethod
+    def _open_path(path: Path):
         if sys.platform == "darwin":
-            subprocess.Popen(["open", d])
+            subprocess.Popen(["open", str(path)])
         else:
-            subprocess.Popen(["xdg-open", d])
+            subprocess.Popen(["xdg-open", str(path)])
+
+    def _open_in_coteditor(self, path: Path):
+        """优先 CotEditor 打开；未安装（open -a 非零退出/超时）退回系统默认应用。"""
+        if sys.platform != "darwin":
+            self._open_path(path)
+            return
+        proc = subprocess.Popen(["open", "-a", "CotEditor", str(path)])
+        try:
+            failed = proc.wait(timeout=10) != 0
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            failed = True
+        if failed:
+            self._log("未找到 CotEditor，已用系统默认应用打开", color="#9a6700")
+            self._open_path(path)

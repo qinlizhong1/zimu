@@ -3,6 +3,15 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_user_config(tmp_path, monkeypatch):
+    """测试套件不读真机 ~/.SmartSubtitleSync/config.json（用户设置只影响生产行为）。"""
+    monkeypatch.setattr("app.utils.config.USER_CONFIG_PATH",
+                        tmp_path / "no_user_config.json")
+
 
 def synth_chinese_wav(tmp_path: Path, text: str, voice: str = "Tingting") -> Path:
     aiff = tmp_path / "tts.aiff"

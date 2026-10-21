@@ -122,15 +122,121 @@ def test_running_disables_buttons(qapp, tmp_path):
     assert win.btn_step1.isEnabled()
 
 
-def test_open_editor_missing_json_shows_warning(qapp, tmp_path, monkeypatch):
-    # 步骤①未完成：编辑器打开应弹提示而非槽内静默异常
-    from PySide6.QtWidgets import QMessageBox
+def test_summary_button_missing_taskdir_shows_warning(qapp, tmp_path, monkeypatch):
+    win = make_window(tmp_path)
+    win.taskdir_edit.setText("")
     calls = []
     monkeypatch.setattr(QMessageBox, "warning",
                         staticmethod(lambda *a, **k: calls.append(a) or 0))
-    win = make_window(tmp_path)  # 任务目录无 output/*_zh.json
-    win._open_editor()
-    assert calls  # 弹了提示
+    win._open_summary()
+    assert calls  # 缺任务目录弹提示
+
+
+def test_summary_button_missing_file_shows_warning(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    win = make_window(tmp_path)  # 任务目录存在但无 output/汇总.txt
+
+    def no_spawn(cmd, **kw):
+        raise AssertionError("文件不存在时不应调起打开命令")
+
+    monkeypatch.setattr(sp, "Popen", no_spawn)
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: calls.append(a) or 0))
+    win._open_summary()
+    assert calls and "步骤" in calls[0][2]
+
+
+def test_summary_button_opens_file(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    summary = out / "汇总.txt"
+    summary.write_text("段落汇总", encoding="utf-8")
+    win = make_window(tmp_path)  # taskdir 指向 task
+    opened = []
+    monkeypatch.setattr(sp, "Popen", lambda cmd, **kw: opened.append(cmd))
+    win._open_summary()
+    assert opened and opened[0][-1] == str(summary)
+
+
+class _FakeProc:
+    def __init__(self, rc=0):
+        self.returncode = rc
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_subtitle_button_missing_taskdir_shows_warning(qapp, tmp_path, monkeypatch):
+    win = make_window(tmp_path)
+    win.taskdir_edit.setText("")
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: calls.append(a) or 0))
+    win._open_subtitles()
+    assert calls
+
+
+def test_subtitle_button_missing_file_shows_warning(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    win = make_window(tmp_path)  # 无 output/input_zh.json
+
+    def no_spawn(cmd, **kw):
+        raise AssertionError("文件不存在时不应调起打开命令")
+
+    monkeypatch.setattr(sp, "Popen", no_spawn)
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: calls.append(a) or 0))
+    win._open_subtitles()
+    assert calls and "步骤①" in calls[0][2]
+
+
+def test_subtitle_button_opens_with_coteditor(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    zh = out / "input_zh.json"
+    zh.write_text("[]", encoding="utf-8")
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
+    win._open_subtitles()
+    assert len(opened) == 1
+    assert opened[0][:3] == ["open", "-a", "CotEditor"]
+    assert opened[0][-1] == str(zh)
+    assert "CotEditor" not in win.log_view.toPlainText()  # 成功时不写回退日志
+
+
+def test_subtitle_button_falls_back_when_coteditor_missing(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    zh = out / "input_zh.json"
+    zh.write_text("[]", encoding="utf-8")
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(1))[1])
+    win._open_subtitles()
+    assert len(opened) == 2                       # CotEditor 失败 → 默认应用重试
+    assert opened[0][:3] == ["open", "-a", "CotEditor"]
+    assert opened[1] == ["open", str(zh)]
+    assert "默认应用" in win.log_view.toPlainText()
+
+
+def test_editor_button_removed(qapp, tmp_path):
+    # 「打开译文编辑器」按钮已按需求移除
+    win = make_window(tmp_path)
+    assert not hasattr(win, "btn_editor")
+    assert not hasattr(win, "_open_editor")
+    assert win.btn_summary.text() == "汇总.txt"
+    assert win.btn_subtitle.text() == "视频字幕"
 
 
 def test_clear_button_refreshes_status(qapp, tmp_path):

@@ -6,8 +6,11 @@
   （ctc_aligner/speech_recognizer/text_aligner）、aligner_service 状态机、
   切分/SRT/烧录/验证、task_manager、quality/report。
 - `app/core/workflow/` 三步工作流编排：v2_runner（步骤①②子进程调 v2 CLI）、
-  window_bridge（配音窗口→切分，段边界硬断点、段内 window-char-proportional）、
-  embed（步骤③：切分→SRT→烧录→验证→报告，产物 subs/<stem>_final.*）。
+  window_bridge（配音窗口→切分，段边界硬断点；span_fn 可注入）、
+  dub_alignment（步骤③配音强制对齐：MMS CTC 逐窗口对齐配音音频替换比例估算，
+  引擎/单窗口失败诚实回退 window-char-proportional 并记 Issue）、
+  embed（步骤③：配音对齐→切分→SRT→烧录→验证→报告，产物 subs/<stem>_final.*；
+  workflow.embed_forced_alignment=false 可关闭对齐）。
 - `video_translator/` transfer_vedio_v2 子树（独立包+自带 tests，原样不动；
   例外：download_service 加了 future annotations 修 3.12 导入崩溃）。
 - `app/ui/` PySide6 薄层：main_window/worker/subtitle_editor/settings_dialog。

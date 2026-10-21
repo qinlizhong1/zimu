@@ -341,9 +341,10 @@ def align_whole(mm_path: Path, meta: dict, chain, cancel,
 
 
 def align_mms(wav: Path, chain, cancel,
-              progress=None) -> AlignmentResult:
+              progress=None, inferencer: CtcInferencer | None = None) -> AlignmentResult:
     """MMS 主引擎编排：推理落盘 → 分流 → 对齐 → 质量初评（spec §6.2/§14.4）。
 
+    inferencer 可注入（多窗口共享一次模型加载）；None 时自行加载。
     meta 记录路由、内存估算与 DP 峰值实测；中间 lp 文件默认用后即删
     （output.keep_intermediates=true 时保留）。
     """
@@ -353,7 +354,8 @@ def align_mms(wav: Path, chain, cancel,
     if cancel is not None and cancel.is_set():
         raise OperationCancelled()
     cfg = load_config()
-    inferencer = CtcInferencer()
+    if inferencer is None:
+        inferencer = CtcInferencer()
     mm_path = Path(wav).with_suffix(Path(wav).suffix + ".lp.bin")
     try:
         meta = inferencer.logprobs_to_memmap(Path(wav), mm_path, cancel, progress)

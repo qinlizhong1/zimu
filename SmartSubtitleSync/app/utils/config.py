@@ -39,11 +39,15 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return base
 
 
+USER_CONFIG_PATH = Path("~/.SmartSubtitleSync/config.json").expanduser()
+
+
 def load_config(path: Path | None = None) -> AppConfig:
     data: dict = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
-    if path is not None and Path(path).exists():
-        user = json.loads(Path(path).read_text(encoding="utf-8"))
-        _deep_merge(data, user)
+    # 默认自动合并用户级配置（设置对话框保存处）；显式 path 用于测试
+    user_path = Path(path) if path is not None else USER_CONFIG_PATH
+    if user_path.exists():
+        _deep_merge(data, json.loads(user_path.read_text(encoding="utf-8")))
     q = data.get("quality_thresholds", {})
     return AppConfig(
         quality_thresholds=QualityThresholds(

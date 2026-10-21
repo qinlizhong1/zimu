@@ -57,11 +57,14 @@ def _window_spans(win: WindowSegment):
 
 
 def cues_from_windows(windows: list[WindowSegment], audio_duration: float,
-                      cfg: SegmentConfig) -> tuple[list[SubtitleCue], list[Issue]]:
+                      cfg: SegmentConfig,
+                      span_fn=None) -> tuple[list[SubtitleCue], list[Issue]]:
     """逐段切分（段边界=硬断点），拼接重编号；空译文段跳过并记 Issue。
 
-    窗口结束统一夹到媒体时长（配音成片可能比 ASR 窗口短几十毫秒），
-    clamp 留痕（spec §10：自动修复记录前后值）；夹后无效的窗口跳过。
+    span_fn(win) -> (norm, spans) 可注入真实对齐 span（配音强制对齐）；
+    默认 _window_spans 比例估算。窗口结束统一夹到媒体时长（配音成片
+    可能比 ASR 窗口短几十毫秒），clamp 留痕（spec §10：自动修复记录
+    前后值）；夹后无效的窗口跳过。
     """
     cues: list[SubtitleCue] = []
     issues: list[Issue] = []
@@ -82,7 +85,7 @@ def cues_from_windows(windows: list[WindowSegment], audio_duration: float,
             issues.append(Issue("EMPTY_TRANSLATION", "warning", None,
                                 f"段 {win.index} 译文为空，已跳过（不伪造字幕）"))
             continue
-        norm, spans = _window_spans(win)
+        norm, spans = span_fn(win) if span_fn is not None else _window_spans(win)
         if not spans:
             continue
         seg_cues, seg_issues = segment(spans, norm, audio_duration, cfg)

@@ -105,3 +105,31 @@ def test_clamp_keeps_in_range_windows_untouched():
     cues, issues = cues_from_windows(segs, 10.0, SegmentConfig())
     assert cues[-1].end == pytest.approx(2.0)
     assert not [i for i in issues if i.code == "WINDOW_END_CLAMPED"]
+
+
+def test_cues_use_injected_span_fn_real_times():
+    """span_fn 注入（配音强制对齐）：cue 时间来自注入 span，而非比例估算。"""
+    from app.core.script_normalizer import normalize
+    from app.models.alignment import CharSpan
+
+    text = "大家好，缓存是高速数据存储层。"
+    win = WindowSegment(1, 10.0, 20.0, text)
+
+    def real_span_fn(w):
+        norm = normalize(w.text)
+        n = len(norm.normalized)
+        spans = []
+        for i in range(n):
+            o0, o1 = norm.orig_range_of(i, i + 1)
+            # 真实对齐：全部字符集中在 12.0-14.0s（与比例分布完全不同）
+            spans.append(CharSpan(orig_start=o0, orig_end=o1,
+                                  t0=12.0 + 2.0 * (i / n),
+                                  t1=12.0 + 2.0 * ((i + 1) / n),
+                                  method="mms_ctc", estimated=False))
+        return norm, spans
+
+    cues, issues = cues_from_windows([win], 100.0, SegmentConfig(),
+                                     span_fn=real_span_fn)
+    assert cues
+    assert all(12.0 - 1e-6 <= c.start for c in cues)
+    assert all(c.end <= 14.0 + 1e-6 for c in cues)

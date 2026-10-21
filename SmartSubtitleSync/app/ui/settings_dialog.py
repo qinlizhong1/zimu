@@ -3,8 +3,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QSpinBox,
-                               QVBoxLayout)
+                               QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QSpinBox, QVBoxLayout)
 
 from app.utils.config import AppConfig, save_config
 
@@ -109,6 +109,23 @@ def _build_dialog():
             wf_row.addWidget(self.wf_speed)
             form.addRow("翻译工作流:", wf_row)
 
+            seg_row = QHBoxLayout()
+            self.wf_seg_min = QSpinBox()
+            self.wf_seg_min.setRange(5, 90)
+            self.wf_seg_min.setValue(cfg.workflow.get("segment_min", 15))
+            self.wf_seg_min.setSuffix(" s")
+            self.wf_seg_max = QSpinBox()
+            self.wf_seg_max.setRange(20, 180)
+            self.wf_seg_max.setValue(cfg.workflow.get("segment_max", 35))
+            self.wf_seg_max.setSuffix(" s")
+            seg_row.addWidget(QLabel("分段下限:"))
+            seg_row.addWidget(self.wf_seg_min)
+            seg_row.addWidget(QLabel("分段上限:"))
+            seg_row.addWidget(self.wf_seg_max)
+            form.addRow("翻译分段:", seg_row)
+            form.addRow(QLabel("（分段时长只影响之后跑的步骤①；变速上限对①②均生效）"),
+                        QLabel(""))
+
             btns = QDialogButtonBox(QDialogButtonBox.Save
                                     | QDialogButtonBox.Cancel)
             btns.accepted.connect(self._save)
@@ -134,13 +151,21 @@ def _build_dialog():
                 "margin_v": self.margin_v.value(), "crf": self.crf.value()})
             self.cfg.workflow.update({
                 "tts_engine": self.wf_engine.currentText(),
-                "tts_speed_up_limit": self.wf_speed.value()})
+                "tts_speed_up_limit": self.wf_speed.value(),
+                "segment_min": self.wf_seg_min.value(),
+                "segment_max": self.wf_seg_max.value()})
             self.cfg.output.update({
                 "generate_srt": self.gen_srt.isChecked(),
                 "keep_intermediates": self.keep_mid.isChecked()})
             return self.cfg
 
         def _save(self):
+            if self.wf_seg_min.value() >= self.wf_seg_max.value():
+                QMessageBox.warning(
+                    self, "分段参数无效",
+                    f"分段下限（{self.wf_seg_min.value()}s）必须小于"
+                    f"分段上限（{self.wf_seg_max.value()}s）")
+                return
             save_config(self.apply_to(), self.config_path)
             self.accept()
 

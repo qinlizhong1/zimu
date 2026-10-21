@@ -30,8 +30,8 @@ def _libass_error_line(stderr: str) -> str:
 
 @dataclass
 class BurnStyle:
-    """字号语义：单字宽 = 视频宽 × font_width_ratio（ASS FontSize 按
-    PlayResY=288 换算，渲染像素 = FontSize × H/288，横竖屏一致）。"""
+    """字号语义：单字高 = 画面短边 × font_width_ratio（横竖屏物理字号一致；
+    ASS FontSize 按 PlayResY=288 换算，渲染像素 = FontSize × H/288）。"""
     font: str = "Hiragino Sans GB"
     font_width_ratio: float = 0.05
     primary_color: str = "&H00FFFFFF"
@@ -42,7 +42,8 @@ class BurnStyle:
     def ass_font_size(self, width: int, height: int) -> int:
         if width <= 0 or height <= 0:
             return 24
-        return round(self.font_width_ratio * width * 288 / height)
+        short_side = min(width, height)
+        return round(self.font_width_ratio * short_side * 288 / height)
 
     def force_style(self, width: int, height: int) -> str:
         return (f"FontName={self.font},"

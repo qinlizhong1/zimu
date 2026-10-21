@@ -38,6 +38,22 @@ def make_task(tmp_path, with_json=True, with_video=True):
     return task
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_embed(monkeypatch):
+    """集成测试用合成正弦音频：配音对齐无语义、发布物料需真实 LLM——
+    两者关闭以保持确定性（路径由 tests/unit/ 覆盖）。"""
+    import app.core.workflow.embed as emb
+    real_load = emb.load_config
+
+    def patched(path=None):
+        cfg = real_load(path)
+        cfg.workflow["embed_forced_alignment"] = False
+        cfg.workflow["publish_materials"] = False
+        return cfg
+
+    monkeypatch.setattr(emb, "load_config", patched)
+
+
 @pytest.mark.integration
 def test_run_embed_full(tmp_path):
     task = make_task(tmp_path)

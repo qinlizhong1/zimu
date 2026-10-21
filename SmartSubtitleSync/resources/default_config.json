@@ -30,7 +30,9 @@
     "tts_engine": "edge-tts",
     "tts_speed_up_limit": 1.53,
     "segment_min": 15,
-    "segment_max": 35
+    "segment_max": 35,
+    "embed_forced_alignment": true,
+    "publish_materials": true
   },
   "asr": {
     "model_size": "small",
@@ -49,7 +51,7 @@
     "primary_color": "&H00FFFFFF",
     "outline_color": "&H00000000",
     "outline_width": 2,
-    "margin_v": 40,
+    "margin_v": 12,
     "crf": 20
   },
   "output": {

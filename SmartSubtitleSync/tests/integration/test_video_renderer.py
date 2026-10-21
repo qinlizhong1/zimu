@@ -148,14 +148,14 @@ def test_progress_line_handles_na():
 
 
 def test_force_style_resolution_aware():
-    # 方案A：单字宽 = 画面宽 × 占比；ASS FontSize 按 PlayResY=288 换算
+    # 字号锚定短边：单字高 = min(W,H) × 占比；ASS FontSize 按 PlayResY=288 换算
     from app.core.video_renderer import BurnStyle
 
     st = BurnStyle(font_width_ratio=0.05)
-    # 竖屏 1080x1920：期望 54px → FontSize = 54*288/1920 = 8.1 → 8
+    # 竖屏 1080x1920：短边 1080 → 54px → FontSize = 54*288/1920 = 8.1 → 8
     assert "FontSize=8" in st.force_style(1080, 1920)
-    # 横屏 1920x1080：期望 96px → 25.6 → 26（与旧默认 90px 视觉接近）
-    assert "FontSize=26" in st.force_style(1920, 1080)
-    # 超大比例（冒烟测试用）：320 宽 50% → 160px → FontSize = 160*288/240 = 192
+    # 横屏 1920x1080：短边 1080 → 54px（不再是宽锚定的 96px）→ 54*288/1080 = 14.4 → 14
+    assert "FontSize=14" in st.force_style(1920, 1080)
+    # 超大比例（冒烟测试用）：320x240 短边 240 → 120px → FontSize = 120*288/240 = 144
     big = BurnStyle(font_width_ratio=0.5)
-    assert "FontSize=192" in big.force_style(320, 240)
+    assert "FontSize=144" in big.force_style(320, 240)
