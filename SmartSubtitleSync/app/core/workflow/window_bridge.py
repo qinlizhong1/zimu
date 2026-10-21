@@ -58,10 +58,26 @@ def _window_spans(win: WindowSegment):
 
 def cues_from_windows(windows: list[WindowSegment], audio_duration: float,
                       cfg: SegmentConfig) -> tuple[list[SubtitleCue], list[Issue]]:
-    """逐段切分（段边界=硬断点），拼接重编号；空译文段跳过并记 Issue。"""
+    """逐段切分（段边界=硬断点），拼接重编号；空译文段跳过并记 Issue。
+
+    窗口结束统一夹到媒体时长（配音成片可能比 ASR 窗口短几十毫秒），
+    clamp 留痕（spec §10：自动修复记录前后值）；夹后无效的窗口跳过。
+    """
     cues: list[SubtitleCue] = []
     issues: list[Issue] = []
     for win in windows:
+        if audio_duration > 0 and win.t1 > audio_duration:
+            if win.t0 >= audio_duration:
+                issues.append(Issue(
+                    "WINDOW_OUT_OF_MEDIA", "warning", None,
+                    f"段 {win.index} 窗口 [{win.t0:.3f},{win.t1:.3f}]s 完全"
+                    f"超出媒体时长 {audio_duration:.3f}s，已跳过"))
+                continue
+            issues.append(Issue(
+                "WINDOW_END_CLAMPED", "warning", None,
+                f"段 {win.index} 窗口结束 {win.t1:.3f}s → "
+                f"{audio_duration:.3f}s（媒体时长）"))
+            win = WindowSegment(win.index, win.t0, audio_duration, win.text)
         if not win.text.strip():
             issues.append(Issue("EMPTY_TRANSLATION", "warning", None,
                                 f"段 {win.index} 译文为空，已跳过（不伪造字幕）"))
