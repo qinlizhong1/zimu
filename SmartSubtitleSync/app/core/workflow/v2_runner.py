@@ -4,6 +4,7 @@
 覆盖（例如临时切回 v2 独立 venv 调试）。子进程隔离崩溃，不拖垮 GUI。
 """
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -155,11 +156,16 @@ def run_step2(task_dir: Path, python: str | None = None,
     """步骤②：增量重合成（--compose-only，cwd=任务目录，v2 数据目录约定）。
 
     compose-only 复用既有分段，segment_min/max 不参与。
+    执行前清空 tts/ 缓存（全量重录策略）：复用分支会把基准时长记 0，
+    汇总与 _zh.json 记账失真；清空后所有段真实两遍计时。
     """
     if python is not None:
         os.environ["TRANSFER_VENV_PYTHON"] = python
     p = _workflow_params(**params)
     task_dir = Path(task_dir)
+    tts_dir = task_dir / "tts"
+    if tts_dir.exists():
+        shutil.rmtree(tts_dir)
     video = _newest_source_video(task_dir)
     _run_v2([str(video), "--compose-only",
              "--tts-engine", str(p["tts_engine"]),

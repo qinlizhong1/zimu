@@ -399,3 +399,25 @@ def _isolated_registry(monkeypatch, tmp_path):
     from app.core.workflow import url_registry
     monkeypatch.setattr(url_registry, "registry_path",
                         lambda: tmp_path / "URL.done.txt")
+
+
+def test_run_step2_clears_tts_cache(tmp_path, monkeypatch):
+    # 全量重录策略：②前清空 tts 缓存，消除复用分支的 0.00 记账瑕疵
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    task = _mk_task(tmp_path)
+    tts = task / "tts"
+    tts.mkdir()
+    (tts / "edge_tts_0.mp3").write_bytes(b"a")
+    (tts / "edge_tts_1.mp3").write_bytes(b"b")
+    run_step2(task)
+    assert not tts.exists()          # 子进程启动前已删除
+    assert "compose-only" in " ".join(captured["cmd"])  # 子进程照常执行
+
+
+def test_run_step2_without_tts_dir_ok(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    task = _mk_task(tmp_path)        # 无 tts 目录
+    out = run_step2(task)
+    assert out.name == "demo_zh.mp4"  # 不报错，流程照常
