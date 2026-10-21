@@ -1,6 +1,7 @@
 """Full pipeline orchestrator: download → extract audio → ASR → optimize → translate → TTS → export."""
 import asyncio
 import subprocess
+import wave
 from pathlib import Path
 from loguru import logger
 
@@ -53,6 +54,18 @@ async def run_full_pipeline(
     asr = FasterWhisperEngine(model_size=asr_model)
     raw_segments = await asr.transcribe(audio_path)
     logger.info(f"  → {len(raw_segments)} raw segments")
+
+    # 净化：超音频时长的幻觉行截断/丢弃 + 相邻重复行折叠（8036 尾段 LONG 根因）
+    from video_translator.core.asr.sanitizer import sanitize_segments, wav_duration
+    try:
+        _audio_dur = wav_duration(audio_path)
+    except (wave.Error, OSError) as ex:  # noqa: BLE001 读不到时长则跳过净化
+        logger.warning(f"  ! 读取音频时长失败，跳过 ASR 净化: {ex}")
+        _audio_dur = 0.0
+    raw_segments, _sanitize_stats = sanitize_segments(raw_segments, _audio_dur)
+    if any(_sanitize_stats.values()):
+        logger.info(f"  → sanitized: {_sanitize_stats}, "
+                    f"{len(raw_segments)} segments remain")
 
     # ── Step 3: Optimize segments ──
     logger.info(f"Step 3/6: Optimizing segments ({segment_min}-{segment_max}s)...")
