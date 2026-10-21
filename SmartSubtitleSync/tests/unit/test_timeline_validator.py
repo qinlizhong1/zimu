@@ -91,3 +91,17 @@ def test_auto_fix_does_not_touch_normal_cues():
     fixed = auto_fix_ms_rounding(cues, r)
     assert r.fixes == []
     assert (fixed[0].end, fixed[1].start) == (1.5, 1.6)
+
+
+def test_out_of_range_tolerates_ms_quantization():
+    # SRT 毫秒量化：结束时间 round 到毫秒可越过原始时长零点几毫秒
+    # （如 51.416667 → 51.417），非真实超界
+    from app.models.subtitle import SubtitleCue
+
+    c = SubtitleCue(1, 0.0, 51.417, ["就能构建出像 Cha"], "就能构建出像 Cha",
+                    (0, 10), None, 0.0, False)
+    rep = validate([c], media_duration=51.416667)
+    assert not [i for i in rep.errors if i.code == "OUT_OF_RANGE"]
+    # 真实超界（>1ms 容差）仍报错
+    rep2 = validate([c], media_duration=51.0)
+    assert any(i.code == "OUT_OF_RANGE" for i in rep2.errors)

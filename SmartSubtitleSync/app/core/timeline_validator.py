@@ -49,7 +49,9 @@ def validate(cues: list[SubtitleCue], media_duration: float,
             rep.errors.append(Issue("END_LTE_START", "error", c.index,
                                     f"字幕 {c.index}「{preview}」结束 ≤ 开始"
                                     f"（{c.start:.3f} → {c.end:.3f}）"))
-        if c.end > media_duration + 1e-9:
+        # SRT 时间为毫秒量化，round 可使结束时间越过原始时长零点几毫秒
+        # （如 51.416667 → 51.417）：容差取毫秒半步+浮点噪声
+        if c.end > media_duration + 0.0011:
             rep.errors.append(Issue("OUT_OF_RANGE", "error", c.index,
                                     f"字幕 {c.index}「{preview}」结束 {c.end:.3f}s "
                                     f"超出媒体时长 {media_duration:.3f}s"))
