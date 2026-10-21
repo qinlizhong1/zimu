@@ -48,8 +48,15 @@ def scan_task_status(task_dir: Path) -> dict:
             step2_detail = f"⚠️ input_zh.json 读取失败: {ex}"
     step2 = {"pending": pending, "detail": step2_detail}
 
-    # ---- ③ ----
-    final = _newest("*_final.mp4", subs) if subs.exists() else None
+    # ---- ③ ----（成片在任务根；兼容旧版 subs/ 位置）
+    candidates = []
+    for base in (task_dir, subs):
+        if base.exists():
+            hit = _newest("*_final.mp4", base)
+            if hit is not None:
+                candidates.append(hit)
+    final = max(candidates, key=lambda p: p.stat().st_mtime) \
+        if candidates else None
     stale = False
     step3_detail = final.name if final else "未开始"
     if final is not None and zh_video is not None:

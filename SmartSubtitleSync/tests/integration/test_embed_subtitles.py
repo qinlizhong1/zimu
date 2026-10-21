@@ -44,8 +44,9 @@ def test_run_embed_full(tmp_path):
     seen = []
     result = run_embed(task, progress=seen.append)
     subs = task / "subs"
-    assert result["srt"] == subs / "demo_final.srt"
-    assert result["video"] == subs / "demo_final.mp4"
+    assert result["srt"] == subs / "demo_final.srt"       # srt/报告仍在 subs/
+    assert result["report"].name == "demo_final_report.json"
+    assert result["video"] == task / "demo_final.mp4"      # mp4 在任务根（与 output 同层）
     assert result["video"].exists()
     cues = parse_srt(result["srt"])
     assert len(cues) >= 2
@@ -59,6 +60,29 @@ def test_run_embed_full(tmp_path):
     assert rep["engine"] == "workflow_embed"
     assert result["verify_errors"] == []
     assert seen == sorted(seen)
+
+
+@pytest.mark.integration
+def test_rerun_keeps_single_final_video(tmp_path):
+    # 无论执行多少次③：只保留一个 <stem>_final.mp4（删旧，不加 -2 后缀）
+    task = make_task(tmp_path)
+    run_embed(task)
+    run_embed(task)
+    finals = list(task.glob("*_final.mp4"))
+    assert finals == [task / "demo_final.mp4"]        # 无 -2/-3 副本
+    assert not (task / "subs" / "demo_final-2.mp4").exists()
+
+
+@pytest.mark.integration
+def test_rerun_removes_legacy_subs_final(tmp_path):
+    # 旧版本产物 subs/<stem>_final.mp4 重跑时一并清除
+    task = make_task(tmp_path)
+    legacy = task / "subs" / "demo_final.mp4"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_bytes(b"old")
+    run_embed(task)
+    assert not legacy.exists()
+    assert (task / "demo_final.mp4").exists()
 
 
 def test_run_embed_missing_json_points_to_step2(tmp_path):

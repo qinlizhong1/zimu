@@ -2,7 +2,8 @@
 
 任务目录内取 output/<stem>_zh.json（配音窗口+定稿译文）与最新 *_zh.mp4，
 桥接切分 → SRT（re-parse 校验）→ 分辨率自适应烧录 → 输出验证 → 报告。
-产物落 subs/<stem>_final.srt|mp4|_report.json（spec §9 已决事项）。
+成片固定名落任务根 <stem>_final.mp4（重跑删旧不加后缀）；
+srt 与报告落 subs/。
 """
 import threading
 from pathlib import Path
@@ -69,7 +70,15 @@ def run_embed(task_dir: Path, stem: str | None = None,
     srt_path = subs / f"{stem_name}_final.srt"
     srt_issues = write_srt(cues, srt_path, info.container_duration)
 
-    out_video = burn(video, srt_path, subs / f"{stem_name}_final.mp4",
+    # 成片固定名置于任务根（与 output 同层）；重跑删旧不加后缀，
+    # 并清理旧版本的 subs/ 内成片
+    out_video = task_dir / f"{stem_name}_final.mp4"
+    if out_video.exists():
+        out_video.unlink()
+    legacy = subs / f"{stem_name}_final.mp4"
+    if legacy.exists():
+        legacy.unlink()
+    out_video = burn(video, srt_path, out_video,
                      _burn_style(cfg), crf=cfg.burn.get("crf", 20),
                      progress=progress, cancel=cancel)
     verify_errors = [i for i in verify_output(out_video, info)
