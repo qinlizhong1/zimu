@@ -108,6 +108,9 @@ def _wrap(text: str, cfg: SegmentConfig) -> tuple[list[str], bool]:
 def _flush(group, index, cfg, next_start, issues) -> SubtitleCue:
     text = "".join(a["text"] for a in group)
     lines, overwide = _wrap(text, cfg)
+    # 行尾空白在 SRT 块级 strip 下回读不一致（re-parse 校验会拒绝），
+    # 显示文本规范化：去行尾空白（不触碰时间戳）
+    lines = [l.rstrip() for l in lines]
     start = group[0]["t0"]
     end = group[-1]["t1"]
     if next_start is not None:
