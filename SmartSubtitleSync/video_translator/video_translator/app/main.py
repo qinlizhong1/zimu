@@ -110,14 +110,8 @@ async def _download_and_process(url: str, settings, data_dir: Path, tts_engine: 
     print(f"Downloading to: {download_dir}")
 
     try:
-        result = await download_video(
-            url,
-            output_dir=download_dir,
-            progress_callback=lambda p: print(
-                f"\r  ⬇ Downloading... {p*100:.0f}%", end="", flush=True
-            ),
-        )
-        print(f"\r  ✓ Downloaded: {result['title']} ({result['duration']:.0f}s)")
+        result = await download_video(url, output_dir=download_dir)
+        print(f"  ✓ Downloaded: {result['title']} ({result['duration']:.0f}s)")
         print(f"  File: {result['path']}")
 
         # Run the full pipeline
@@ -192,7 +186,20 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
             srt_path = default_srt
 
     if json_path and json_path.exists():
-        data = json.loads(json_path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as ex:
+            # 常见成因：手工编辑译文时引入未转义的英文双引号（1390）
+            print(f"Error: {json_path} 不是合法 JSON（第 {ex.lineno} 行第 {ex.colno} 列: {ex.msg}）")
+            hint = ""
+            try:
+                _line = json_path.read_text(encoding="utf-8").splitlines()[ex.lineno - 1]
+                hint = _line[max(0, ex.colno - 20):ex.colno + 20]
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"  出错内容片段: …{hint}…")
+            print("  提示: 译文中的英文双引号 \" 必须转义为 \\\" 或改用中文引号 “ ”")
+            return
         segments = []
         for item in data:
             segments.append(SubtitleSegment(
@@ -217,13 +224,13 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
     # Find existing TTS audio files
     tts_dir = data_dir / "tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
+    import re
     existing_tts = {}
     for f in sorted(tts_dir.glob("edge_tts_*.mp3")) if tts_dir.exists() else []:
-        try:
-            idx = int(f.stem.replace("edge_tts_", "").replace("cosyvoice_", ""))
-            existing_tts[idx] = f
-        except ValueError:
-            pass
+        m = re.match(r"^edge_tts_(\d+)(?:_adj)?$", f.stem)
+        if m:
+            # sorted 后 base 先于 _adj、_adj 覆盖 → 复用时优先变速版
+            existing_tts[int(m.group(1))] = f
 
     # Load ORIGINAL translations from snapshot (created once, never overwritten by --compose-only)
     original_path = data_dir / "output" / "input_original.json"
@@ -252,11 +259,12 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
         elif new_text:
             # Translation changed or new — need to synthesize
             changed_segments.append(seg)
-            if seg.index in existing_tts:
-                existing_tts[seg.index].unlink(missing_ok=True)
+            for old in tts_dir.glob(f"edge_tts_{seg.index:04d}*.mp3"):
+                old.unlink(missing_ok=True)
 
     if changed_segments:
-        print(f"Detected {len(changed_segments)} new/modified translations — synthesizing TTS...")
+        print("Step 1/3: Synthesizing TTS "
+              f"({len(changed_segments)}/{len(segments)} changed)...")
         new_results = await _synthesize_changed(tts_dir, changed_segments, settings, speed_up_limit=args.tts_speed_up_limit)
         for r in new_results:
             old = [i for i, t in enumerate(tts_results) if t.segment_index == r.segment_index]
@@ -266,6 +274,8 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
                 tts_results.append(r)
         tts_results.sort(key=lambda r: r.segment_index)
         print(f"  TTS updated: {len(changed_segments)} segments re-synthesized")
+    else:
+        print("Step 1/3: Synthesizing TTS (no changes)")
 
     # Save current translations as the new reference snapshot
     new_original = {str(seg.index): seg.translated_text or "" for seg in segments}
@@ -279,6 +289,9 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
             try:
                 dur = round(extract_audio_duration(r.audio_path), 2)
                 r.adjusted_dur = dur
+                if r.duration == 0.0:
+                    # 复用段：base 时长已不可考，两列同记实际文件时长，避免假 SLOW/归零 Ratio
+                    r.duration = dur
                 for item in data:
                     if item["index"] - 1 == r.segment_index:
                         item["tts_duration"] = r.duration
@@ -295,7 +308,7 @@ async def _run_compose_only(video_path: Path, args, settings, data_dir: Path) ->
 
     output_path = data_dir / "output" / f"{video_path.stem}_zh.mp4"
 
-    print(f"\nComposing final video...")
+    print("Step 2/3: Composing final video...")
     print(f"  Video: {video_path}")
     print(f"  SRT:   {srt_path}")
     print(f"  TTS:   {len(tts_results)} segments")

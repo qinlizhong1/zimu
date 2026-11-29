@@ -55,12 +55,24 @@ async def download_video(
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    last_pct: dict = {"pct": -1}
+
     def _progress_hook(d: dict) -> None:
-        if progress_callback and d["status"] == "downloading":
-            total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
-            downloaded = d.get("downloaded_bytes", 0)
-            if total > 0:
-                progress_callback(downloaded / total)
+        if d.get("status") != "downloading":
+            return
+        total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
+        downloaded = d.get("downloaded_bytes", 0)
+        if total <= 0:
+            return
+        frac = downloaded / total
+        pct = int(frac * 100)
+        if pct != last_pct["pct"]:
+            last_pct["pct"] = pct
+            # 整行输出：编排层按 \n 读子进程 stdout，\r 累积对读取端不可见；
+            # flush 防 PIPE 块缓冲把进度行积压到退出
+            print(f"  ⬇ Downloading... {pct}%", flush=True)
+            if progress_callback:
+                progress_callback(frac)
 
     ydl_opts = {
         "outtmpl": str(output_dir / "%(title)s.%(ext)s"),
@@ -87,8 +99,21 @@ async def download_video(
 def _sync_download(url: str, ydl_opts: dict, output_dir: Path) -> dict:
     import yt_dlp
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except yt_dlp.utils.DownloadError as e:
+        # Chrome cookies 登录态被 YouTube playability 校验拒绝时的已知模式
+        if ("page needs to be reloaded" not in str(e).lower()
+                or "cookiesfrombrowser" not in ydl_opts):
+            raise
+        logger.warning(
+            "cookies 会话被 YouTube 拒绝（page needs to be reloaded），"
+            "已去除 cookies 匿名重试: " + url)
+        anon_opts = {k: v for k, v in ydl_opts.items()
+                     if k != "cookiesfrombrowser"}
+        with yt_dlp.YoutubeDL(anon_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
 
     # yt-dlp may return a playlist; extract first entry if so
     if "entries" in info:

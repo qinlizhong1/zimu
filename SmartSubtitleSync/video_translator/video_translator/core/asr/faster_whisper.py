@@ -60,6 +60,9 @@ class FasterWhisperEngine(ASREngine):
 
         results = []
         for seg in segments:
+            if seg.end <= seg.start:
+                # VAD 边界偶发零/负时长行：RawSegment 校验会直接崩整轮，丢弃
+                continue
             results.append(RawSegment(
                 start=round(seg.start, 3),
                 end=round(seg.end, 3),

@@ -90,8 +90,9 @@ def build_delogo_filter(
         y = max(1, y)
         w = min(w, frame_w - 2 - x)
         h = min(h, frame_h - 2 - y)
+    # av_expr 不支持 >= 中缀比较符，必须用 gte() 函数式（1429 多窗口崩溃根因）
     times = "+".join(f"between(t,{s:.3f},{e:.3f})" for s, e in windows)
-    enable = times if len(windows) == 1 else f"{times}>=1"
+    enable = times if len(windows) == 1 else f"gte({times},1)"
     return f"delogo=x={x}:y={y}:w={w}:h={h}:enable='{enable}'"
 
 

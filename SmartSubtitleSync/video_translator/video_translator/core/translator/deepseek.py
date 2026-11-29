@@ -58,9 +58,8 @@ USER_PROMPT_TEMPLATE = """请将以下 {count} 段英文字幕翻译为中文。
 
 def _build_segments_text(segments: list[SubtitleSegment]) -> str:
     lines = []
-    total = len(segments)
-    for seg in segments:
-        lines.append(f"[{seg.index}] {seg.text}")
+    for i, seg in enumerate(segments):
+        lines.append(f"[{i}] {seg.text}")
     return "\n".join(lines)
 
 
@@ -122,11 +121,13 @@ class DeepSeekTranslator(Translator):
         model: str = "deepseek-chat",
         temperature: float = 0.3,
         max_tokens: int = 4096,
+        batch_size: int = 20,
     ) -> None:
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.batch_size = batch_size
 
     @async_retry(max_retries=3, base_delay=1.0, max_delay=60.0, retry_on=(Exception,))
     async def _call_api(self, user_prompt: str) -> str:
@@ -141,6 +142,31 @@ class DeepSeekTranslator(Translator):
         )
         return response.choices[0].message.content or ""
 
+    async def _translate_one_batch(self, batch: list[SubtitleSegment]) -> list[str]:
+        """Translate one batch; retry once on missing translations, then fail loudly."""
+        count = len(batch)
+        prompt = USER_PROMPT_TEMPLATE.format(
+            count=count, last_index=count - 1, segments=_build_segments_text(batch),
+        )
+        missing: list[int] = []
+        for attempt in range(2):
+            response_text = await self._call_api(prompt)
+            translations = _parse_response(response_text, count)
+            missing = [
+                seg.index for seg, t in zip(batch, translations)
+                if not t.strip() and seg.text.strip()
+            ]
+            if not missing:
+                return translations
+            logger.warning(
+                f"Batch incomplete: missing translations for segments {missing} "
+                f"(attempt {attempt + 1}/2)"
+            )
+        raise RuntimeError(
+            f"DeepSeek 翻译不完整：段 {missing} 缺少译文（重试后仍缺失），"
+            f"疑似响应截断或模型漏译"
+        )
+
     async def translate_batch(
         self,
         segments: list[SubtitleSegment],
@@ -153,13 +179,10 @@ class DeepSeekTranslator(Translator):
 
         logger.info(f"Translating {len(segments)} segments via DeepSeek ({self.model})")
 
-        count = len(segments)
-        segments_text = _build_segments_text(segments)
-        prompt = USER_PROMPT_TEMPLATE.format(
-            count=count, last_index=count - 1, segments=segments_text,
-        )
-        response_text = await self._call_api(prompt)
-        translations = _parse_response(response_text, count)
+        translations: list[str] = []
+        for start in range(0, len(segments), self.batch_size):
+            batch = segments[start:start + self.batch_size]
+            translations.extend(await self._translate_one_batch(batch))
 
         for seg, translation in zip(segments, translations):
             if not seg.locked:

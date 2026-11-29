@@ -54,6 +54,72 @@ class TestParseResponse:
         assert result[1] == "Second segment"
 
 
+class TestBatchingAndCompleteness:
+    """分批请求 + 缺段重试/报错（截断/漏译不得静默）。"""
+
+    @pytest.fixture
+    def translator(self):
+        return DeepSeekTranslator(api_key="sk-test", batch_size=2)
+
+    @staticmethod
+    def _segments(n):
+        return [
+            SubtitleSegment(index=i, start=float(i * 5), end=float(i * 5 + 5),
+                            text=f"Text {i}")
+            for i in range(n)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_splits_into_batches_and_keeps_order(self, translator):
+        import re as _re
+
+        segs = self._segments(5)
+
+        async def fake_create(**kwargs):
+            body = kwargs["messages"][1]["content"]
+            pairs = _re.findall(r"\[(\d+)\] Text (\d+)", body)
+            global_idxs = [int(g) for _, g in pairs]
+            content = "\n".join(f"[{i}] 译文{g}" for i, g in enumerate(global_idxs))
+            resp = MagicMock()
+            resp.choices = [MagicMock(message=MagicMock(content=content))]
+            return resp
+
+        with patch.object(translator.client.chat.completions, "create",
+                          new=AsyncMock(side_effect=fake_create)) as mock_create:
+            result = await translator.translate_batch(segs)
+
+        assert [s.translated_text for s in result] == [f"译文{i}" for i in range(5)]
+        assert mock_create.await_count == 3  # 2+2+1
+
+    @pytest.mark.asyncio
+    async def test_incomplete_recovers_on_retry(self, translator):
+        segs = self._segments(2)
+        bad = MagicMock()
+        bad.choices = [MagicMock(message=MagicMock(content="[0] 只有我"))]
+        good = MagicMock()
+        good.choices = [MagicMock(message=MagicMock(content="[0] 甲\n[1] 乙"))]
+
+        with patch.object(translator.client.chat.completions, "create",
+                          new=AsyncMock(side_effect=[bad, good])) as mock_create:
+            result = await translator.translate_batch(segs)
+
+        assert [s.translated_text for s in result] == ["甲", "乙"]
+        assert mock_create.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_missing_translation_retried_then_raises(self, translator):
+        segs = self._segments(2)
+        resp = MagicMock()
+        resp.choices = [MagicMock(message=MagicMock(content="[0] 只有我"))]
+
+        with patch.object(translator.client.chat.completions, "create",
+                          new=AsyncMock(return_value=resp)) as mock_create:
+            with pytest.raises(RuntimeError, match="\\[1\\]"):
+                await translator.translate_batch(segs)
+
+        assert mock_create.await_count == 2  # 首次 + 重试一次
+
+
 class TestDeepSeekTranslator:
     @pytest.fixture
     def translator(self):

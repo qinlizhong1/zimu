@@ -356,27 +356,29 @@ async def _build_removal_filter(
     return build_delogo_filter(bbox, windows, frame_w=w, frame_h=h)
 
 
-async def _build_tts_timeline(
+def _build_timeline_cmd(
     ffmpeg: str, segments, tts_results, output: Path,
-) -> Path | None:
-    """Create a single audio file with TTS segments placed at correct timestamps."""
-    timeline_path = output.with_suffix(".tts_timeline.wav")
+) -> list[str] | None:
+    """Build ffmpeg command placing TTS segments onto a full-length silence base."""
     seg_map = {s.index: s for s in segments}
 
     inputs = []
     filter_lines = []
-    audio_mix_inputs = []
+    # 静音基底 [0:a] 参与混音：时间线垫满总时长，防 -shortest 截掉片尾
+    audio_mix_inputs = ["[0:a]"]
 
-    for i, tts in enumerate(tts_results):
+    n = 0
+    for tts in tts_results:
         seg = seg_map.get(tts.segment_index)
         if seg is None:
             continue
+        n += 1
         inputs.extend(["-i", str(tts.audio_path)])
         delay_ms = int(seg.start * 1000)
-        filter_lines.append(f"[{i+1}:a]adelay={delay_ms}|{delay_ms}[a{i}]")
-        audio_mix_inputs.append(f"[a{i}]")
+        filter_lines.append(f"[{n}:a]adelay={delay_ms}|{delay_ms}[a{n-1}]")
+        audio_mix_inputs.append(f"[a{n-1}]")
 
-    if not audio_mix_inputs:
+    if n == 0:
         return None
 
     amix_filter = f"{' '.join(audio_mix_inputs)}amix=inputs={len(audio_mix_inputs)}:duration=longest:normalize=0[aout]"
@@ -384,15 +386,25 @@ async def _build_tts_timeline(
 
     # Use finite duration for silence base to prevent infinite encode
     total_dur = max((s.end for s in segments), default=60)
-    cmd = [
+    return [
         ffmpeg,
         "-f", "lavfi", "-i", f"anullsrc=r=16000:cl=mono:d={total_dur + 60}",
     ] + inputs + [
         "-filter_complex", filter_complex,
         "-map", "[aout]",
         "-ac", "1", "-ar", "16000",
-        "-y", str(timeline_path),
+        "-y", str(output),
     ]
+
+
+async def _build_tts_timeline(
+    ffmpeg: str, segments, tts_results, output: Path,
+) -> Path | None:
+    """Create a single audio file with TTS segments placed at correct timestamps."""
+    timeline_path = output.with_suffix(".tts_timeline.wav")
+    cmd = _build_timeline_cmd(ffmpeg, segments, tts_results, timeline_path)
+    if cmd is None:
+        return None
 
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

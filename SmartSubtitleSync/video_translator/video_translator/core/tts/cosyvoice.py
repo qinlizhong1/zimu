@@ -118,7 +118,16 @@ print('COSYVOICE_OK', m.sample_rate)
         # Generate reference audio if missing (uses Edge-TTS)
         if not Path(prompt_wav).exists():
             logger.info("Generating CosyVoice2 reference audio...")
-            self._gen_reference_audio(prompt_text, prompt_wav)
+            try:
+                await self._gen_reference_audio(prompt_text, prompt_wav)
+            except Exception as e:
+                logger.warning(f"Failed to generate reference audio: {e}")
+                if self.fallback:
+                    logger.warning("Falling back to Edge-TTS")
+                    return await self.fallback.synthesize(
+                        segments, voice=voice, speed=speed, pitch=pitch,
+                    )
+                raise CosyVoiceUnavailable(f"Reference audio generation failed: {e}")
 
         # Build input JSON for batch synthesis
         items = []
@@ -186,12 +195,17 @@ print('COSYVOICE_DONE', json.dumps(results))
 
         results = []
         for seg in segments:
-            path = Path(output_map.get(seg.index, ""))
+            if seg.index not in output_map:
+                # 漏输出的段跳过：Path("") 即 Path(".")，塞进时间线会毒化整条配音
+                logger.error(f"CosyVoice missing output for segment {seg.index}")
+                continue
+            path = Path(output_map[seg.index])
             dur = self._get_duration(path, seg) if path.exists() else 0.0
             results.append(TTSResult(
                 segment_index=seg.index,
                 audio_path=path,
                 duration=dur,
+                adjusted_dur=dur,
                 engine="cosyvoice",
             ))
 
@@ -202,20 +216,17 @@ print('COSYVOICE_DONE', json.dumps(results))
         )
         return results
 
-    def _gen_reference_audio(self, text: str, output_path: str) -> None:
-        """Generate a short reference wav for CosyVoice2 zero-shot using Edge-TTS."""
-        import asyncio as _asyncio
+    async def _gen_reference_audio(self, text: str, output_path: str) -> None:
+        """Generate a short reference wav for CosyVoice2 zero-shot using Edge-TTS.
+
+        必须直 await：asyncio.run 在已运行的事件循环内必抛 RuntimeError，
+        会让参考音频永远生成失败并静默回退 Edge-TTS。
+        """
         import edge_tts as _edge_tts
 
-        async def _gen():
-            comm = _edge_tts.Communicate(text, voice="zh-CN-YunxiNeural")
-            await comm.save(output_path)
-
-        try:
-            _asyncio.run(_gen())
-            logger.info(f"Reference audio created: {output_path}")
-        except Exception as e:
-            logger.warning(f"Failed to generate reference audio: {e}")
+        comm = _edge_tts.Communicate(text, voice="zh-CN-YunxiNeural")
+        await comm.save(output_path)
+        logger.info(f"Reference audio created: {output_path}")
 
     def _get_duration(self, audio_path: Path, seg: SubtitleSegment) -> float:
         try:

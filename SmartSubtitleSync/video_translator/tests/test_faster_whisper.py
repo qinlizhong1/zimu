@@ -104,6 +104,30 @@ class TestFasterWhisperEngine:
         assert result[2].text == "Sentence 2."
 
     @pytest.mark.asyncio
+    async def test_transcribe_skips_degenerate_segments(self):
+        """零/负时长行（VAD 边界偶发）必须丢弃，不得让 RawSegment 校验崩整轮。"""
+        engine = FasterWhisperEngine()
+
+        def _seg(start, end, text):
+            s = MagicMock()
+            s.start, s.end, s.text, s.avg_logprob = start, end, text, -0.4
+            return s
+
+        mock_model = MagicMock()
+        mock_model.transcribe.return_value = (
+            [_seg(0.0, 2.5, " ok "),
+             _seg(2.5, 2.5, " zero-dur "),
+             _seg(3.0, 2.9, " negative "),
+             _seg(4.0, 6.0, " ok2 ")],
+            MagicMock(language="en", language_probability=0.99),
+        )
+
+        with patch("faster_whisper.WhisperModel", return_value=mock_model):
+            result = await engine.transcribe(Path("/tmp/test.wav"))
+
+        assert [r.text for r in result] == ["ok", "ok2"]
+
+    @pytest.mark.asyncio
     async def test_transcribe_empty_audio(self):
         engine = FasterWhisperEngine()
 

@@ -97,7 +97,7 @@ class TestBuildDelogoFilter:
         f = build_delogo_filter(self.BBOX, [(0.0, 5.0), (8.0, 12.0)], pad=0)
         assert f == (
             "delogo=x=100:y=800:w=600:h=80:"
-            "enable='between(t,0.000,5.000)+between(t,8.000,12.000)>=1'"
+            "enable='gte(between(t,0.000,5.000)+between(t,8.000,12.000),1)'"
         )
 
     def test_no_windows_returns_empty(self):
