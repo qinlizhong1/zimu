@@ -8,13 +8,14 @@ srt 与报告落 subs/。
 import threading
 from pathlib import Path
 
+from app.core.errors import OperationCancelled
 from app.core.media_probe import probe
 from app.core.report_writer import write_report
 from app.core.subtitle_segmenter import SegmentConfig, segment
 from app.core.subtitle_writer import write_srt
 from app.core.timeline_validator import Issue
 from app.core.video_renderer import BurnStyle, burn, verify_output
-from app.core.workflow.v2_runner import WorkflowError
+from app.core.workflow.v2_runner import WorkflowCancelled, WorkflowError
 from app.core.workflow.window_bridge import cues_from_windows, load_window_segments
 from app.utils.config import load_config
 
@@ -77,7 +78,7 @@ def run_embed(task_dir: Path, stem: str | None = None,
     stem_name = zh_json.name[: -len("_zh.json")]
 
     if cancel is not None and cancel.is_set():
-        raise WorkflowError("已取消")
+        raise WorkflowCancelled("已取消")
     cfg = load_config()
     info = probe(video)
     seg_cfg = SegmentConfig(
@@ -111,6 +112,9 @@ def run_embed(task_dir: Path, stem: str | None = None,
                       f"该段回退字符比例估算")
                 for m in alignment_meta if m["engine"] == FALLBACK_ENGINE]
             issues = list(issues) + fallback_issues
+        except (OperationCancelled, WorkflowCancelled):
+            # 取消不是引擎故障：不得回退继续烧录
+            raise WorkflowCancelled("已取消") from None
         except Exception as ex:  # noqa: BLE001 对齐整体不可用（如音频提取失败）
             cues, issues = cues_from_windows(windows, info.container_duration, seg_cfg)
             issues = [Issue("ALIGN_ENGINE_UNAVAILABLE", "warning", None,
@@ -152,11 +156,17 @@ def run_embed(task_dir: Path, stem: str | None = None,
                      _burn_style(cfg), crf=cfg.burn.get("crf", 20),
                      progress=_map_progress(progress, ALIGN_SHARE, burn_hi),
                      cancel=cancel)
-    verify_errors = [i for i in verify_output(out_video, info)
-                     if i.severity == "error"]
+    verify_all = verify_output(out_video, info)
+    verify_errors = [i for i in verify_all if i.severity == "error"]
+    verify_warnings = [i for i in verify_all if i.severity != "error"]
 
     # 发布物料：60 标题 + 5 版总结 → 任务根 标题与总结.txt（失败不影响成片）
     publish = {"file": None, "titles": 0, "summaries": 0, "notes": []}
+    if use_publish and cancel is not None and cancel.is_set():
+        use_publish = False
+        publish["notes"] = ["已取消，跳过发布物料"]
+        issues.append(Issue("PUBLISH_MATERIALS_SKIPPED", "warning", None,
+                            "已取消，跳过发布物料"))
     if use_publish:
         from app.core.workflow.title_summary import SEPARATOR, generate_publish_materials
         if progress is not None:
@@ -200,6 +210,9 @@ def run_embed(task_dir: Path, stem: str | None = None,
                    for i in issues + srt_issues],
         "verify_errors": [{"code": i.code, "message": i.message}
                           for i in verify_errors],
+        "verify_warnings": [{"code": i.code, "message": i.message}
+                            for i in verify_warnings],
     })
     return {"video": out_video, "srt": srt_path, "report": report_path,
-            "cues": len(cues), "verify_errors": verify_errors}
+            "cues": len(cues), "verify_errors": verify_errors,
+            "verify_warnings": verify_warnings}

@@ -18,6 +18,7 @@ from app.core.audio_extractor import TempWorkspace, extract_wav
 from app.core.errors import OperationCancelled
 from app.core.romanizer import build_chain
 from app.core.workflow.window_bridge import WindowSegment, _window_spans
+from app.utils.ffmpeg import ffmpeg_bin
 
 FALLBACK_ENGINE = "window_proportional_fallback"
 
@@ -111,7 +112,7 @@ class SpanProvider:
 
     def _slice_default(self, win: WindowSegment) -> Path:
         out = self._tmp / f"win_{win.index}.wav"
-        cmd = ["ffmpeg", "-y", "-i", str(self._whole_wav),
+        cmd = [ffmpeg_bin(), "-y", "-i", str(self._whole_wav),
                "-ss", f"{win.t0:.3f}", "-to", f"{win.t1:.3f}",
                "-ac", "1", "-ar", "16000", str(out)]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)

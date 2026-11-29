@@ -78,3 +78,15 @@ def test_step3_done_and_staleness(tmp_path):
     st2 = scan_task_status(tmp_path)
     assert st2["step3"]["stale"] is True
     assert "重跑" in st2["step3"]["detail"]
+
+
+def test_format_status_pending_uses_neutral_icon():
+    """未完成状态用中性图标 ⬜，不得出现红叉 ❌（红叉只表示出错）。"""
+    from app.core.workflow.task_status import format_status
+    st = {"step1": {"done": False, "detail": "未开始"},
+          "step2": {"done": False, "detail": "未开始", "pending": 0},
+          "step3": {"done": False, "stale": False, "detail": "未开始"}}
+    text = format_status(st)
+    assert "⬜" in text
+    assert "❌" not in text
+    assert "✅" not in text          # 全未开始时不应有完成勾

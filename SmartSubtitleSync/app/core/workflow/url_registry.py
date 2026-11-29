@@ -1,9 +1,9 @@
 """URL 去重注册表（步骤①前置检查）。
 
-URL.numbers 位于仓库根（PROJECT_ROOT.parent），一行一个规范化 URL。
-规范化：先删除所有 "\\"（终端粘贴转义），再从第一个 "&t" 截断
-（时间戳参数，?t= 按需求不处理）。对比双方都规范化。
-记录时机=步骤①成功之后（失败可自然重试）。
+URL.done.txt 位于仓库根（PROJECT_ROOT.parent），一行一个规范化 URL。
+规范化：先删除所有 "\\"（终端粘贴转义），再从第一个 "&t=" 截断
+（时间戳参数；"?t=" 与 "&title=" 等其它 &t 前缀参数不受影响）。
+对比双方都规范化。记录时机=步骤①成功之后（失败可自然重试）。
 """
 from pathlib import Path
 
@@ -12,7 +12,7 @@ from app.utils.paths import PROJECT_ROOT
 
 def normalize_url(url: str) -> str:
     s = str(url).replace("\\", "")
-    return s.split("&t", 1)[0]
+    return s.split("&t=", 1)[0]
 
 
 def registry_path() -> Path:

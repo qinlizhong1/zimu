@@ -54,6 +54,9 @@
     "margin_v": 12,
     "crf": 20
   },
+  "ffmpeg": {
+    "bin": "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg"
+  },
   "output": {
     "generate_srt": true,
     "keep_intermediates": false

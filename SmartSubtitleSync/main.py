@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SmartSubtitleSync 入口：视频工作台（两入口：翻译工作流 / 讲稿对齐）。"""
+"""SmartSubtitleSync 入口：视频工作台（翻译工作流 + 任务工具）。"""
 import sys
 
 from PySide6.QtWidgets import QApplication

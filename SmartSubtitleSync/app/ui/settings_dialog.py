@@ -166,7 +166,12 @@ def _build_dialog():
                     f"分段下限（{self.wf_seg_min.value()}s）必须小于"
                     f"分段上限（{self.wf_seg_max.value()}s）")
                 return
-            save_config(self.apply_to(), self.config_path)
+            try:
+                save_config(self.apply_to(), self.config_path)
+            except Exception as ex:  # noqa: BLE001 槽内异常不弹窗=静默丢失
+                QMessageBox.critical(
+                    self, "保存失败", f"配置写入 {self.config_path} 失败：\n{ex}")
+                return
             self.accept()
 
     return SettingsDialog

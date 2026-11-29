@@ -1,9 +1,10 @@
-"""工作台主窗（设计 §6.3）：第一屏两入口并排。
+"""工作台主窗（设计 §6.3）：第一屏两卡片并排。
 
 左卡片「视频翻译工作流」：URL/本地视频 + 任务目录 + 三步按钮（各自手工
-触发），进度/取消/日志/产物路径；右卡片「讲稿对齐」打开原主窗口，
-「汇总.txt」打开任务产物 output/汇总.txt，「视频字幕」用 CotEditor
-打开 output/input_zh.json（未装则退回默认应用）。
+触发），进度/取消/日志/产物路径；右卡片「任务工具」：「多音字配置」用
+CotEditor 打开 v2 default.yaml（tts.pronunciation_map，未装则退回默认
+应用），「汇总.txt」打开任务产物 output/汇总.txt，「视频字幕」用
+CotEditor 打开 output/input_zh.json。
 步骤函数可注入（默认为 v2_runner/run_embed 真实实现），测试用 fake。
 """
 import html
@@ -18,7 +19,15 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QVBoxLayout, QWidget)
 
-from app.core.workflow.v2_runner import run_step1, run_step2
+from app.core.errors import OperationCancelled
+from app.core.workflow.v2_runner import (WorkflowCancelled, run_step1,
+                                         run_step2)
+
+
+def _coteditor_installed() -> bool:
+    return any(Path(p).exists() for p in (
+        "/Applications/CotEditor.app",
+        str(Path.home() / "Applications" / "CotEditor.app")))
 
 
 class WorkflowWorker(QThread):
@@ -26,6 +35,7 @@ class WorkflowWorker(QThread):
     log = Signal(str)
     finished_ok = Signal(object)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, fn, parent=None):
         super().__init__(parent)
@@ -39,6 +49,10 @@ class WorkflowWorker(QThread):
         try:
             result = self._fn(self._emit_progress, self.cancel_event,
                               self._emit_log)
+        except (WorkflowCancelled, OperationCancelled):
+            # 烧录/对齐内核抛的取消也归中性，不走失败红字
+            self.cancelled.emit()
+            return
         except Exception as ex:
             self.failed.emit(str(ex))
             return
@@ -54,11 +68,11 @@ class WorkflowWorker(QThread):
 def _default_step_fns():
     def step1(url: str, task_dir: Path):
         return lambda p, c, log=None: {"video": run_step1(
-            url, Path(task_dir), cancel=c, on_line=log)}
+            url, Path(task_dir), cancel=c, on_line=log, progress=p)}
 
     def step2(task_dir: Path):
         return lambda p, c, log=None: {"video": run_step2(
-            Path(task_dir), cancel=c, on_line=log)}
+            Path(task_dir), cancel=c, on_line=log, progress=p)}
 
     def step3(task_dir: Path):
         from app.core.workflow.embed import run_embed
@@ -132,14 +146,14 @@ class WorkflowWindow(QMainWindow):
         row_btn.addWidget(self.btn_settings)
         lv.addLayout(row_btn)
 
-        # ---- 右卡片：讲稿对齐（原模式） ----
-        right = QFrame(objectName="alignCard")
+        # ---- 右卡片：任务工具 ----
+        right = QFrame(objectName="toolsCard")
         right.setFrameShape(QFrame.StyledPanel)
         rv = QVBoxLayout(right)
-        rv.addWidget(QLabel("<b>讲稿对齐</b><br>已有中文讲稿的视频 → 对齐字幕"))
-        self.btn_align = QPushButton("打开讲稿对齐")
-        self.btn_align.setMinimumHeight(60)
-        rv.addWidget(self.btn_align)
+        rv.addWidget(QLabel("<b>任务工具</b><br>汇总 · 视频字幕 · 多音字配置"))
+        self.btn_polyphone = QPushButton("多音字配置（发音纠正）")
+        self.btn_polyphone.setMinimumHeight(60)
+        rv.addWidget(self.btn_polyphone)
         self.btn_summary = QPushButton("汇总.txt")
         rv.addWidget(self.btn_summary)
         self.btn_subtitle = QPushButton("视频字幕")
@@ -155,7 +169,7 @@ class WorkflowWindow(QMainWindow):
         self.btn_step1.clicked.connect(lambda: self._launch_step(1))
         self.btn_step2.clicked.connect(lambda: self._launch_step(2))
         self.btn_step3.clicked.connect(lambda: self._launch_step(3))
-        self.btn_align.clicked.connect(self._open_align)
+        self.btn_polyphone.clicked.connect(self._open_polyphone)
         self.btn_summary.clicked.connect(self._open_summary)
         self.btn_subtitle.clicked.connect(self._open_subtitles)
         self.cancel_btn.clicked.connect(self.cancel)
@@ -215,6 +229,7 @@ class WorkflowWindow(QMainWindow):
         self.worker.log.connect(self._log)
         self.worker.finished_ok.connect(self._on_done)
         self.worker.failed.connect(self._on_fail)
+        self.worker.cancelled.connect(self._on_cancel)
         self._log(f"步骤{'①②③'[which - 1]} 开始…")
         self.worker.start()
 
@@ -260,6 +275,11 @@ class WorkflowWindow(QMainWindow):
         self._log(f"失败: {msg}", color="#c62828")
         QMessageBox.warning(self, "步骤失败", msg)
 
+    def _on_cancel(self):
+        """用户取消：恢复按钮 + 中性提示，不走失败红字/弹窗。"""
+        self._restore_buttons()
+        self._log("已取消", color="#8d6e63")
+
     # ---- 其他入口 ----
     def _open_settings(self):
         """设置对话框：保存到用户级配置（~/.SmartSubtitleSync/config.json），
@@ -269,10 +289,19 @@ class WorkflowWindow(QMainWindow):
         dlg = get_settings_dialog_class()(load_config(), USER_CONFIG_PATH, self)
         dlg.exec()
 
-    def _open_align(self):
-        from app.ui.main_window import MainWindow
-        self._align_win = MainWindow()
-        self._align_win.show()
+    @staticmethod
+    def _polyphone_yaml_path() -> Path:
+        return (Path(__file__).resolve().parents[2]
+                / "video_translator/video_translator/config/default.yaml")
+
+    def _open_polyphone(self):
+        path = self._polyphone_yaml_path()
+        if not path.exists():
+            QMessageBox.warning(
+                self, "配置文件不存在",
+                f"未找到 {path}\n请确认 video_translator 子树完整")
+            return
+        self._open_in_coteditor(path)
 
     def _open_summary(self):
         task_dir = self.taskdir_edit.text().strip()
@@ -292,13 +321,16 @@ class WorkflowWindow(QMainWindow):
         if not task_dir:
             QMessageBox.warning(self, "缺少任务目录", "请先填写任务目录")
             return
-        path = Path(task_dir) / "output" / "input_zh.json"
-        if not path.exists():
+        out = Path(task_dir) / "output"
+        # 本地视频任务 stem 不一定是 input：取最新 *_zh.json（与步骤③语义一致）
+        cands = [p for p in out.glob("*_zh.json")
+                 if "_original" not in p.name] if out.exists() else []
+        if not cands:
             QMessageBox.warning(
-                self, "input_zh.json 不存在",
-                f"未找到 {path}\n请先完成步骤①（分段译文由翻译配音管线生成）")
+                self, "字幕 JSON 不存在",
+                f"未找到 {out}/*_zh.json\n请先完成步骤①（分段译文由翻译配音管线生成）")
             return
-        self._open_in_coteditor(path)
+        self._open_in_coteditor(max(cands, key=lambda p: p.stat().st_mtime))
 
     def _open_task_dir(self):
         d = self.taskdir_edit.text().strip()
@@ -314,16 +346,15 @@ class WorkflowWindow(QMainWindow):
             subprocess.Popen(["xdg-open", str(path)])
 
     def _open_in_coteditor(self, path: Path):
-        """优先 CotEditor 打开；未安装（open -a 非零退出/超时）退回系统默认应用。"""
+        """有 CotEditor 直接打开（fire-and-forget）；否则退回系统默认应用。
+
+        探测用 App 目录存在性判断——不在 GUI 线程 wait 子进程。
+        """
         if sys.platform != "darwin":
             self._open_path(path)
             return
-        proc = subprocess.Popen(["open", "-a", "CotEditor", str(path)])
-        try:
-            failed = proc.wait(timeout=10) != 0
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            failed = True
-        if failed:
+        if not _coteditor_installed():
             self._log("未找到 CotEditor，已用系统默认应用打开", color="#9a6700")
             self._open_path(path)
+            return
+        subprocess.Popen(["open", "-a", "CotEditor", str(path)])

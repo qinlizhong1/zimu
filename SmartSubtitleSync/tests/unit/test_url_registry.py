@@ -30,6 +30,12 @@ def test_normalize_no_t_unchanged():
     assert normalize_url("https://x.com/v?p=1") == "https://x.com/v?p=1"
 
 
+def test_normalize_keeps_other_t_prefixed_params():
+    # "&t" 过宽截断会把 &title/&tab 误切：只认时间戳参数 "&t="
+    assert normalize_url("https://x.com/v&title=hello&tab=1") == \
+        "https://x.com/v&title=hello&tab=1"
+
+
 def test_exists_no_file_false(tmp_path):
     assert url_exists("https://x.com/a", tmp_path / "URL.numbers") is False
 

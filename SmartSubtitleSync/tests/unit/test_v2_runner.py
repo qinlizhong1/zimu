@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from app.core.workflow.v2_runner import (WorkflowError, run_step1, run_step2,
-                                         v2_python)
+from app.core.workflow.v2_runner import (WorkflowCancelled, WorkflowError,
+                                         run_step1, run_step2, v2_python)
 
 
 def test_v2_python_missing_env_raises_with_guidance(tmp_path, monkeypatch):
@@ -40,6 +40,20 @@ class FakePopen:
 
     def set_returncode(self, rc):
         self._rc = rc
+
+    def poll(self):
+        return self._rc if self.terminated or getattr(self, "_eof", True) else None
+
+    def wait(self, timeout=None):
+        self._waited = 1
+        self.returncode = self._rc
+        return self._rc
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.terminated = True
 
     def __enter__(self):
         return self
@@ -421,3 +435,95 @@ def test_run_step2_without_tts_dir_ok(tmp_path, monkeypatch):
     task = _mk_task(tmp_path)        # 无 tts 目录
     out = run_step2(task)
     assert out.name == "demo_zh.mp4"  # 不报错，流程照常
+
+
+class _OneShotPipe:
+    """模拟真实管道：内容只能被迭代消费一次。"""
+
+    def __init__(self, lines=()):
+        self._it = iter(lines)
+
+    def __iter__(self):
+        return self._it
+
+
+def test_stderr_drained_during_run_and_surfaced_on_failure(tmp_path, monkeypatch):
+    # stderr 若不被持续排水，v2 写满管道缓冲（约 64KB）会假死；
+    # 失败信息必须带上排水线程收到的 stderr 尾部
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe(["Pipeline error: boom"])
+        proc.stderr = _OneShotPipe(["warn-a\n", "boom-stderr\n"])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    with pytest.raises(WorkflowError) as ei:
+        run_step1("https://x", tmp_path)
+    assert "boom-stderr" in str(ei.value)
+
+
+def test_cancel_kills_process_group(tmp_path, monkeypatch):
+    # 取消必须整组终止（v2 的 ffmpeg 孙进程同组），不能只杀 v2 python
+    import signal as _signal
+    killed = []
+
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.pid = 4242  # start_new_session 后 pgid == pid
+        proc.stdout = _Pipe(["..."] * 50)
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr("os.killpg", lambda pgid, sig: killed.append((pgid, sig)))
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(WorkflowCancelled):
+        run_step1("https://x", tmp_path, cancel=cancel)
+    assert killed and killed[0][0] == 4242
+    assert killed[0][1] == _signal.SIGTERM
+    assert issubclass(WorkflowCancelled, WorkflowError)  # 旧 except 兼容
+
+
+def test_v2_subprocess_env_unbuffered(tmp_path, monkeypatch):
+    """stdout 走 PIPE 是块缓冲：不注 PYTHONUNBUFFERED，进度行积压到退出才到。"""
+    captured = {}
+
+    def fake_popen(cmd, **kw):
+        captured.update(kw)
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe()
+        proc.stderr = _Pipe([])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    run_step1("https://x", _mk_task(tmp_path))
+    assert captured.get("env", {}).get("PYTHONUNBUFFERED") == "1"
+
+
+def test_stderr_markers_drive_progress(tmp_path, monkeypatch):
+    """Step/TTS 阶段标记实际走 loguru→stderr：stderr 行必须进 tracker。"""
+    seen = []
+
+    def fake_popen(cmd, **kw):
+        proc = FakePopen(cmd, **kw)
+        proc.stdout = _Pipe()
+        proc.stderr = _OneShotPipe(
+            ["2026-11-29 07:00:00 | INFO | x:synthesize:1 - Step 2/6: Transcribing...\n"])
+        proc.wait = lambda **k: 0
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
+    run_step1("https://x", _mk_task(tmp_path), progress=seen.append)
+    assert pytest.approx(1 / 6) in seen

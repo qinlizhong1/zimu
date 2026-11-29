@@ -25,16 +25,24 @@ _TITLE_STYLES = [
 ]
 
 
-def load_deepseek_config(override: dict | None = None) -> dict:
+def _expand_env(v: str) -> str:
+    """v2 同语义：${VAR} 展开为环境变量值，未设置的替换为空串。"""
+    return re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), v)
+
+
+def load_deepseek_config(override: dict | None = None,
+                         path: Path | None = None) -> dict:
     """api_key/base_url/model；本项目覆盖 → v2 config.yaml。无 key 返回空 dict。"""
     cfg = {"api_key": "", "base_url": "", "model": ""}
-    v2 = Path("~/.video_translator/config.yaml").expanduser()
+    v2 = Path(path) if path is not None else \
+        Path("~/.video_translator/config.yaml").expanduser()
     if v2.exists():
         try:
             import yaml
             eng = (yaml.safe_load(v2.read_text(encoding="utf-8")) or {}
                    ).get("engines", {}).get("deepseek", {})
-            cfg.update({k: eng.get(k, "") or cfg[k] for k in cfg})
+            cfg.update({k: _expand_env(str(eng.get(k, "") or cfg[k]))
+                        for k in cfg})
         except Exception:  # noqa: BLE001 配置读不了按缺失处理
             pass
     if override:
@@ -88,11 +96,15 @@ def _char_count(s: str) -> int:
     return sum(1 for c in s if not c.isspace())
 
 
+_LEADING_NUM = re.compile(r"^\s*\d{1,3}[.、）)](?=\s|[^\d\s])\s*")
+
+
 def _valid_titles(items: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for t in items:
-        t = t.strip().lstrip("0123456789.-、）) ").strip()
+        # 只剥“数字+分隔符+非数字”的编号前缀；“3.5 毫米”这类内容开头不动
+        t = _LEADING_NUM.sub("", t.strip()).strip()
         if not t or len(t) > 40 or t in seen:
             continue
         seen.add(t)

@@ -102,3 +102,16 @@ def test_workflow_window_settings_button(qapp, tmp_path, monkeypatch):
     win.btn_settings.click()
     assert opened and opened[0][0] == 35            # 以当前配置打开
     assert str(opened[0][1]).endswith("config.json")
+
+
+def test_save_creates_missing_parent_dirs(qapp, tmp_path):
+    """真实缺陷回归：~/.SmartSubtitleSync 首存时父目录不存在 → 必须自动创建。"""
+    nested = tmp_path / "SmartSubtitleSync-like" / "config.json"
+    dlg = _dialog(qapp, tmp_path, workflow={"segment_min": 20, "segment_max": 40})
+    dlg.config_path = nested
+    dlg._save()
+    assert nested.exists()
+    from app.utils.config import load_config
+    back = load_config(nested)
+    assert back.workflow["segment_min"] == 20
+    assert back.workflow["segment_max"] == 40

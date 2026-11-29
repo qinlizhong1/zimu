@@ -41,10 +41,11 @@ def _wait_done(win, qapp, timeout=5000):
 def test_window_two_entry_cards(qapp, tmp_path):
     win = make_window(tmp_path)
     names = [w.objectName() for w in win.findChildren(QFrame)]
-    assert "translateCard" in names and "alignCard" in names
+    assert "translateCard" in names and "toolsCard" in names
     assert win.btn_step1.text().startswith("①")
     assert win.btn_step2.text().startswith("②")
     assert win.btn_step3.text().startswith("③")
+    assert win.btn_polyphone.text() == "多音字配置（发音纠正）"
 
 
 def test_worker_forwards_progress_and_result(qapp):
@@ -169,6 +170,40 @@ class _FakeProc:
         return self.returncode
 
 
+def test_polyphone_button_opens_default_yaml(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    import app.ui.workflow_window as ww
+    expected = (Path(ww.__file__).resolve().parents[2]
+                / "video_translator/video_translator/config/default.yaml")
+    assert expected.exists()  # 仓库内真实文件
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: True)
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
+    win._open_polyphone()
+    assert len(opened) == 1
+    assert opened[0][:3] == ["open", "-a", "CotEditor"]
+    assert opened[0][-1] == str(expected)
+
+
+def test_polyphone_button_missing_file_warns(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    win = make_window(tmp_path)
+
+    def no_spawn(cmd, **kw):
+        raise AssertionError("文件不存在时不应调起打开命令")
+
+    monkeypatch.setattr(sp, "Popen", no_spawn)
+    monkeypatch.setattr(WorkflowWindow, "_polyphone_yaml_path",
+                        staticmethod(lambda: tmp_path / "nope.yaml"))
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: calls.append(a) or 0))
+    win._open_polyphone()
+    assert calls and "nope.yaml" in calls[0][2]  # 警告文案含实际缺失路径
+
+
 def test_subtitle_button_missing_taskdir_shows_warning(qapp, tmp_path, monkeypatch):
     win = make_window(tmp_path)
     win.taskdir_edit.setText("")
@@ -196,6 +231,7 @@ def test_subtitle_button_missing_file_shows_warning(qapp, tmp_path, monkeypatch)
 
 def test_subtitle_button_opens_with_coteditor(qapp, tmp_path, monkeypatch):
     import subprocess as sp
+    import app.ui.workflow_window as ww
     task = tmp_path / "task"
     out = task / "output"
     out.mkdir(parents=True)
@@ -203,6 +239,7 @@ def test_subtitle_button_opens_with_coteditor(qapp, tmp_path, monkeypatch):
     zh.write_text("[]", encoding="utf-8")
     win = make_window(tmp_path)
     opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: True)
     monkeypatch.setattr(sp, "Popen",
                         lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
     win._open_subtitles()
@@ -214,6 +251,7 @@ def test_subtitle_button_opens_with_coteditor(qapp, tmp_path, monkeypatch):
 
 def test_subtitle_button_falls_back_when_coteditor_missing(qapp, tmp_path, monkeypatch):
     import subprocess as sp
+    import app.ui.workflow_window as ww
     task = tmp_path / "task"
     out = task / "output"
     out.mkdir(parents=True)
@@ -221,12 +259,12 @@ def test_subtitle_button_falls_back_when_coteditor_missing(qapp, tmp_path, monke
     zh.write_text("[]", encoding="utf-8")
     win = make_window(tmp_path)
     opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: False)
     monkeypatch.setattr(sp, "Popen",
-                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(1))[1])
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
     win._open_subtitles()
-    assert len(opened) == 2                       # CotEditor 失败 → 默认应用重试
-    assert opened[0][:3] == ["open", "-a", "CotEditor"]
-    assert opened[1] == ["open", str(zh)]
+    assert len(opened) == 1                       # 未安装 → 直接默认应用
+    assert opened[0] == ["open", str(zh)]
     assert "默认应用" in win.log_view.toPlainText()
 
 
@@ -237,6 +275,14 @@ def test_editor_button_removed(qapp, tmp_path):
     assert not hasattr(win, "_open_editor")
     assert win.btn_summary.text() == "汇总.txt"
     assert win.btn_subtitle.text() == "视频字幕"
+
+
+def test_align_button_removed(qapp, tmp_path):
+    # 讲稿对齐入口已按 2026-11-24 设计移除（MainWindow 代码保留）
+    win = make_window(tmp_path)
+    assert not hasattr(win, "btn_align")
+    assert not hasattr(win, "_open_align")
+    assert not hasattr(win, "_align_win")
 
 
 def test_clear_button_refreshes_status(qapp, tmp_path):
@@ -315,3 +361,94 @@ def test_duplicate_url_shows_red_line(qapp, tmp_path, monkeypatch):
     assert "已处理过" in win.log_view.toPlainText()
     assert _last_block_color(win).upper() == "#C62828"
     assert win.btn_step1.isEnabled()
+
+
+def test_worker_cancelled_is_neutral_not_failure(qapp):
+    """用户取消走中性信号：不触发 failed（红字/弹窗路径）。"""
+    from app.core.workflow.v2_runner import WorkflowCancelled
+    from PySide6.QtCore import Qt
+
+    def cancel_fn(progress, cancel, log=None):
+        raise WorkflowCancelled("已取消")
+
+    w = WorkflowWorker(cancel_fn)
+    cancels, errors = [], []
+    w.cancelled.connect(lambda: cancels.append(1), Qt.DirectConnection)
+    w.failed.connect(errors.append, Qt.DirectConnection)
+    w.run()
+    assert cancels == [1]
+    assert errors == []
+
+
+def test_window_cancel_restores_buttons_without_red(qapp, tmp_path):
+    def cancel_fn(progress, cancel, log=None):
+        raise _WorkflowCancelled("已取消")
+
+    win = make_window(tmp_path, step1_fn=cancel_fn)
+    win._launch_step(1)
+    _wait_done(win, qapp)
+    assert win.btn_step1.isEnabled()
+    assert "已取消" in win.log_view.toPlainText()
+    assert _last_block_color(win).upper() != "#C62828"  # 不是失败红
+
+
+def _import_cancelled():
+    from app.core.workflow.v2_runner import WorkflowCancelled
+    return WorkflowCancelled
+
+
+_WorkflowCancelled = _import_cancelled()
+
+
+def test_worker_operation_cancelled_is_neutral(qapp):
+    """烧录等内核抛的 OperationCancelled 也归入中性取消（步骤③语义）。"""
+    from app.core.errors import OperationCancelled
+    from PySide6.QtCore import Qt
+
+    def boom(progress, cancel, log=None):
+        raise OperationCancelled()
+
+    w = WorkflowWorker(boom)
+    cancels, errors = [], []
+    w.cancelled.connect(lambda: cancels.append(1), Qt.DirectConnection)
+    w.failed.connect(errors.append, Qt.DirectConnection)
+    w.run()
+    assert cancels == [1]
+    assert errors == []
+
+
+def test_subtitle_button_opens_any_stem_zh_json(qapp, tmp_path, monkeypatch):
+    """本地视频任务 stem 不是 input：按最新 *_zh.json 打开而非误报缺失。"""
+    import subprocess as sp
+    import app.ui.workflow_window as ww
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    zh = out / "myvideo_zh.json"
+    zh.write_text("[]", encoding="utf-8")
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: True)
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
+    win._open_subtitles()
+    assert opened and opened[0][-1] == str(zh)
+
+
+def test_coteditor_installed_check_no_gui_thread_wait(qapp, tmp_path, monkeypatch):
+    """探测改为目录存在性判断：未安装走回退，不再 GUI 线程 wait(10)。"""
+    import subprocess as sp
+    import app.ui.workflow_window as ww
+    task = tmp_path / "task"
+    out = task / "output"
+    out.mkdir(parents=True)
+    zh = out / "input_zh.json"
+    zh.write_text("[]", encoding="utf-8")
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: False)
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
+    win._open_subtitles()
+    assert opened and opened[0][0] == "open" and opened[0][1] == str(zh)
+    assert "CotEditor" in win.log_view.toPlainText()  # 回退有提示

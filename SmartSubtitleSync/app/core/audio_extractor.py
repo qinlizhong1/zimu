@@ -5,6 +5,8 @@
 import subprocess
 from pathlib import Path
 
+from app.utils.ffmpeg import ffmpeg_bin
+
 
 class ExtractError(Exception):
     ...
@@ -42,7 +44,7 @@ def extract_wav(video: Path, out_wav: Path, audio_index: int = 0) -> Path:
     """提取 16kHz 单声道 WAV 并校验基本属性。"""
     video, out_wav = Path(video), Path(out_wav)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-y", "-i", str(video),
+    cmd = [ffmpeg_bin(), "-y", "-i", str(video),
            "-vn", "-map", f"0:a:{audio_index}",
            "-ac", "1", "-ar", "16000", "-f", "wav", str(out_wav)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)

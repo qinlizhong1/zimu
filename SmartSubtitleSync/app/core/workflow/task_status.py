@@ -69,11 +69,12 @@ def scan_task_status(task_dir: Path) -> dict:
 
 
 def format_status(st: dict) -> str:
-    """渲染为工作台状态区文本。"""
+    """渲染为工作台状态区文本。未完成用中性图标 ⬜——红叉 ❌ 只应表示出错。"""
     def icon(done, warn=False):
-        return "⚠️" if warn else ("✅" if done else "❌")
+        return "⚠️" if warn else ("✅" if done else "⬜")
     s2_warn = "⚠️" in st["step2"]["detail"]
+    s2_done = not st["step2"]["detail"].startswith("未开始")
     s3_warn = st["step3"].get("stale")
     return (f"① {icon(st['step1']['done'])} {st['step1']['detail']}\n"
-            f"② {icon(True, s2_warn)} {st['step2']['detail']}\n"
+            f"② {icon(s2_done, s2_warn)} {st['step2']['detail']}\n"
             f"③ {icon(st['step3']['done'], s3_warn)} {st['step3']['detail']}")

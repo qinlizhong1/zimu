@@ -27,6 +27,7 @@ class AppConfig:
     asr: dict = field(default_factory=dict)
     segment: dict = field(default_factory=dict)
     burn: dict = field(default_factory=dict)
+    ffmpeg: dict = field(default_factory=dict)
     output: dict = field(default_factory=dict)
 
 
@@ -57,7 +58,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         aligner=data.get("aligner", {}), workflow=data.get("workflow", {}),
         asr=data.get("asr", {}),
         segment=data.get("segment", {}), burn=data.get("burn", {}),
-        output=data.get("output", {}),
+        ffmpeg=data.get("ffmpeg", {}), output=data.get("output", {}),
     )
 
 
@@ -70,7 +71,9 @@ def save_config(cfg: AppConfig, path: Path) -> None:
         },
         "aligner": cfg.aligner, "workflow": cfg.workflow,
         "asr": cfg.asr, "segment": cfg.segment,
-        "burn": cfg.burn, "output": cfg.output,
+        "burn": cfg.burn, "ffmpeg": cfg.ffmpeg, "output": cfg.output,
     }
-    Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False),
-                          encoding="utf-8")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)  # 用户级路径首存时目录不存在
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False),
+                      encoding="utf-8")

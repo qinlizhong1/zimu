@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.timeline_validator import Issue
+from app.utils.ffmpeg import ffprobe_bin
 
 
 @dataclass
@@ -27,7 +28,7 @@ def probe(path: Path) -> VideoInfo:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"视频不存在: {path}")
-    cmd = ["ffprobe", "-v", "error", "-print_format", "json",
+    cmd = [ffprobe_bin(), "-v", "error", "-print_format", "json",
            "-show_format", "-show_streams", str(path)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if proc.returncode != 0:

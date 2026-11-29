@@ -9,6 +9,7 @@ blank 状态吸收停顿；资源感知分流按实测内存公式（states × m
 frames) × 4B，resources/mms_verification.md）而非音频分钟数。
 """
 import json
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from app.core.errors import OperationCancelled
 from app.models.alignment import AlignmentResult, CharSpan, RawScore
 from app.utils.config import load_config
 from app.utils.paths import PROJECT_ROOT, ensure_models_cache
+
+logger = logging.getLogger(__name__)
 
 MMS_CONFIG_PATH = PROJECT_ROOT / "resources" / "mms_config.json"
 
@@ -42,8 +45,18 @@ class CtcInferencer:
         self.model_name = model_name or cfg["model_name"]
         from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
 
-        self._processor = Wav2Vec2Processor.from_pretrained(self.model_name)
-        self._model = Wav2Vec2ForCTC.from_pretrained(self.model_name)
+        # 优先离线加载：模型已缓存于 models_cache/；transformers 默认会先向
+        # huggingface.co 发 HEAD 检查更新，DNS 污染时挂死在 SYN_SENT（1361 假死根因）
+        try:
+            self._processor = Wav2Vec2Processor.from_pretrained(
+                self.model_name, local_files_only=True)
+            self._model = Wav2Vec2ForCTC.from_pretrained(
+                self.model_name, local_files_only=True)
+        except Exception as ex:  # noqa: BLE001 本地缓存缺失 → 显式联网下载
+            logger.warning("MMS 本地缓存缺失（%s），回退联网下载: %s",
+                           self.model_name, ex)
+            self._processor = Wav2Vec2Processor.from_pretrained(self.model_name)
+            self._model = Wav2Vec2ForCTC.from_pretrained(self.model_name)
         self._model.eval()
         self.vocab = len(self._processor.tokenizer.get_vocab())
         # CTC blank = config.pad_token_id（实测 <blank>=0，与 tokenizer pad 不同）

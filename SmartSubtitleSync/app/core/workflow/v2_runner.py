@@ -5,9 +5,11 @@
 """
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+from collections import deque
 from pathlib import Path
 
 from app.utils.paths import PROJECT_ROOT
@@ -17,6 +19,10 @@ V2_PACKAGE_DIR = PROJECT_ROOT / "video_translator"
 
 class WorkflowError(RuntimeError):
     """工作流编排错误（含可读指引）。"""
+
+
+class WorkflowCancelled(WorkflowError):
+    """用户主动取消（中性事件，不是失败）。"""
 
 
 def v2_python() -> str:
@@ -30,52 +36,115 @@ def v2_python() -> str:
     return str(p)
 
 
-def _read_all(stream) -> str:
-    if stream is None:
-        return ""
-    if hasattr(stream, "read"):
-        try:
-            return stream.read() or ""
-        except Exception:
-            return ""
-    return ""
-
-
 # v2 CLI 吞异常后仍 exit 0 的失败标记行（main.py 各 except/print 分支）
 _FAILURE_MARKERS = ("Download failed:", "Pipeline error:", "Error:")
 
 
+def _terminate(proc: subprocess.Popen) -> None:
+    # start_new_session 后 v2 与其孙进程（ffmpeg 等）同组：整组终止，
+    # 只杀 v2 python 会让 ffmpeg 带着输出文件继续跑
+    pid = getattr(proc, "pid", None)
+    if pid and hasattr(os, "killpg"):
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if pid and hasattr(os, "killpg"):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        proc.kill()
+
+
 def _run_v2(args: list[str], cwd: Path, cancel: threading.Event | None,
-            on_line=None) -> None:
+            on_line=None, progress=None) -> None:
+    import queue as _queue
+    from app.core.workflow.v2_progress import StdoutProgressTracker
+    tracker = StdoutProgressTracker()
     cmd = [v2_python(), "-m", "video_translator.app.main", *args]
+    env = dict(os.environ)
+    # PIPE 是块缓冲：不关缓冲，进度行会积压到子进程退出才可见
+    env["PYTHONUNBUFFERED"] = "1"
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, cwd=str(cwd))
+                            text=True, cwd=str(cwd), start_new_session=True,
+                            env=env)
     assert proc.stdout is not None
     tail: list[str] = []          # 最近 20 行，出错时给用户看真实原因
     markers: list[str] = []
-    for line in proc.stdout:
+    # stderr 必须持续排水：v2 的 loguru/tqdm 全走 stderr，写满管道缓冲
+    # （约 64KB）会阻塞子进程写端 → stdout 停更 → 任务假死
+    stderr_tail: deque = deque(maxlen=50)
+
+    def _drain_err() -> None:
+        try:
+            for ln in proc.stderr:
+                stderr_tail.append(ln)
+                # Step/TTS 阶段标记走 loguru→stderr：与 stdout 同一处理路径，
+                # tracker/on_line 才看得到（主循环单线程消费，无并发竞争）
+                lines.put(ln)
+        except ValueError:  # 进程终止后管道关闭
+            pass
+
+    # 取消检查不得依赖日志节奏（v2 在 TTS 重试/超时期间长时间静默：1431
+    # 点击取消后 readline 阻塞、检查点轮不到执行、按钮一直灰）——
+    # 后台线程读行入队，主循环带超时轮询取消
+    lines: "_queue.Queue[str]" = _queue.Queue()
+
+    def _pump() -> None:
+        try:
+            for ln in proc.stdout:
+                lines.put(ln)
+        except ValueError:  # 进程终止后管道关闭
+            pass
+
+    reader = threading.Thread(target=_pump, daemon=True)
+    err_reader = threading.Thread(target=_drain_err, daemon=True)
+    reader.start()
+    err_reader.start()
+
+    while True:
+        try:
+            line = lines.get(timeout=0.25)
+        except _queue.Empty:
+            if cancel is not None and cancel.is_set():
+                _terminate(proc)
+                raise WorkflowCancelled("已取消")
+            if proc.poll() is not None and not reader.is_alive():
+                break
+            continue
         line = line.rstrip()
         tail.append(line)
         del tail[:-20]
         if any(line.startswith(m) for m in _FAILURE_MARKERS):
             markers.append(line)
+        if progress is not None:
+            frac = tracker.feed(line)
+            if frac is not None:
+                progress(frac)
         if on_line is not None:
             on_line(line)
         if cancel is not None and cancel.is_set():
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            raise WorkflowError("已取消")
+            _terminate(proc)
+            raise WorkflowCancelled("已取消")
+
     proc.wait()
+    err_reader.join(timeout=2)
+    err_tail = "".join(stderr_tail)[-200:]
     if proc.returncode != 0:
         raise WorkflowError(
             f"v2 命令失败（退出码 {proc.returncode}）: "
-            f"{_read_all(proc.stderr)[-200:]}" + " | ".join(tail[-5:]))
+            f"{err_tail}" + " | ".join(tail[-5:]))
     if markers:
         raise WorkflowError(f"v2 执行失败: {markers[-1]}（输出尾部: "
-                            f"{' | '.join(tail[-5:])}）")
+                            f"{' | '.join(tail[-5:])}；stderr: {err_tail}")
+    if progress is not None:
+        progress(tracker.finish())
 
 
 def _newest_zh_video(task_dir: Path) -> Path:
@@ -119,7 +188,7 @@ def _is_url(s) -> bool:
 
 def run_step1(url_or_file, task_dir: Path, python: str | None = None,
               cancel: threading.Event | None = None, on_line=None,
-              **params) -> Path:
+              progress=None, **params) -> Path:
     """步骤①：下载/导入 → 翻译配音（--subtitle-mode none）。返回配音成片。
 
     URL 输入先查 URL.done.txt 去重（重复→WorkflowError，GUI 红字提示）；
@@ -143,7 +212,7 @@ def run_step1(url_or_file, task_dir: Path, python: str | None = None,
              "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
              "--segment-min", str(p["segment_min"]),
              "--segment-max", str(p["segment_max"])],
-            V2_PACKAGE_DIR, cancel, on_line)
+            V2_PACKAGE_DIR, cancel, on_line, progress)
     video = _newest_zh_video(task_dir)
     if is_url:
         url_registry.record_url(url_or_file)  # 记录时机 B：成功后入册
@@ -152,7 +221,7 @@ def run_step1(url_or_file, task_dir: Path, python: str | None = None,
 
 def run_step2(task_dir: Path, python: str | None = None,
               cancel: threading.Event | None = None, on_line=None,
-              **params) -> Path:
+              progress=None, **params) -> Path:
     """步骤②：增量重合成（--compose-only，cwd=任务目录，v2 数据目录约定）。
 
     compose-only 复用既有分段，segment_min/max 不参与。
@@ -170,5 +239,5 @@ def run_step2(task_dir: Path, python: str | None = None,
     _run_v2([str(video), "--compose-only",
              "--tts-engine", str(p["tts_engine"]),
              "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
-             "--subtitle-mode", "none"], task_dir, cancel, on_line)
+             "--subtitle-mode", "none"], task_dir, cancel, on_line, progress)
     return _newest_zh_video(task_dir)

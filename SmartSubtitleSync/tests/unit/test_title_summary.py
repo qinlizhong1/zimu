@@ -227,3 +227,33 @@ def test_summary_version_prefix_cleaned(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "版本一：" not in text
     assert _summary("A") in text
+
+
+def test_load_deepseek_config_expands_env(tmp_path, monkeypatch):
+    """v2 同语义：${VAR} 展开为环境变量（config.yaml 常见写法）。"""
+    p = tmp_path / "config.yaml"
+    p.write_text("engines:\n  deepseek:\n"
+                 "    api_key: ${DEEPSEEK_API_KEY}\n"
+                 "    base_url: https://x.example/v1\n", encoding="utf-8")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-real")
+    cfg = ts.load_deepseek_config(path=p)
+    assert cfg["api_key"] == "sk-real"
+    assert cfg["base_url"] == "https://x.example/v1"
+
+
+def test_load_deepseek_config_env_missing_to_empty(tmp_path, monkeypatch):
+    p = tmp_path / "config.yaml"
+    p.write_text("engines:\n  deepseek:\n"
+                 "    api_key: ${DEEPSEEK_API_KEY}\n", encoding="utf-8")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    cfg = ts.load_deepseek_config(path=p)
+    assert cfg["api_key"] == ""
+
+
+def test_valid_titles_keeps_digit_leading_content():
+    """“3.5 毫米工艺”是内容不是编号：不得被当序号剥掉。"""
+    got = ts._valid_titles(["3.5 毫米工艺制程详解", "12. 真正的编号标题",
+                            "256 个槽位怎么用"])
+    assert got[0] == "3.5 毫米工艺制程详解"
+    assert got[1] == "真正的编号标题"
+    assert got[2] == "256 个槽位怎么用"

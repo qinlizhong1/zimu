@@ -21,6 +21,17 @@ if ! .venv/bin/python -c "import PySide6, torch, transformers, faster_whisper" \
   exit 2
 fi
 
+# macOS 系统代理 → 环境变量（Python 栈不读系统设置）；未启用或端口不通则不注入
+PROXY_HOST="$(scutil --proxy | awk '/HTTPSEnable/{en=$3} /HTTPSProxy/{h=$3} /HTTPSPort/{p=$3} END{if(en==1&&h&&p)print h" "p}')"
+if [ -n "$PROXY_HOST" ]; then
+  set -- $PROXY_HOST
+  if nc -z -w 1 "$1" "$2" >/dev/null 2>&1; then
+    export http_proxy="http://$1:$2" https_proxy="http://$1:$2" \
+           all_proxy="http://$1:$2" no_proxy="localhost,127.0.0.1"
+    echo "[run] 检测到系统代理 $1:$2，已注入环境变量"
+  fi
+fi
+
 echo "[run] 启动主窗口…（stderr → ${LOG}）"
 if ! .venv/bin/python main.py >> "$LOG" 2>&1; then
   echo "错误: 启动失败，详见日志: $LOG" >&2

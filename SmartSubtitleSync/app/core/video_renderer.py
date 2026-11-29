@@ -16,6 +16,7 @@ from pathlib import Path
 from app.core.errors import OperationCancelled
 from app.core.media_probe import ProbeError, probe
 from app.core.timeline_validator import Issue
+from app.utils.ffmpeg import ffmpeg_bin, ffprobe_bin
 
 # 仅匹配失败语义；libass 的 fontselect 成功选择日志（"-> 字体文件"）非错误
 _LIBASS_ERRORS = ("fontselect: failed", "failed to find", "Font not found",
@@ -89,13 +90,13 @@ def check_env(style: BurnStyle | None = None) -> CheckReport:
     style = style or BurnStyle()
     rep = CheckReport()
 
-    for tool in ("ffmpeg", "ffprobe"):
-        found = shutil.which(tool)
+    for tool, bin_name in (("ffmpeg", ffmpeg_bin()), ("ffprobe", ffprobe_bin())):
+        found = shutil.which(tool) or (Path(bin_name).exists() and bin_name)
         rep.items.append(CheckItem(
             tool, bool(found), detail=found or "不在 PATH",
             guidance="" if found else f"brew install {tool}"))
 
-    filt = _run(["ffmpeg", "-hide_banner", "-filters"])
+    filt = _run([ffmpeg_bin(), "-hide_banner", "-filters"])
     has_sub = "subtitles" in filt.stdout
     rep.items.append(CheckItem(
         "subtitles_filter", has_sub,
@@ -134,7 +135,7 @@ def _smoke_burn(style: BurnStyle) -> tuple[bool, float, str]:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         black = td / "black.mp4"
-        r = _run(["ffmpeg", "-y", "-f", "lavfi",
+        r = _run([ffmpeg_bin(), "-y", "-f", "lavfi",
                   "-i", "color=black:s=320x240:r=10:d=1",
                   "-c:v", "libx264", "-preset", "ultrafast",
                   "-pix_fmt", "yuv420p", str(black)])
@@ -148,13 +149,13 @@ def _smoke_burn(style: BurnStyle) -> tuple[bool, float, str]:
                                 margin_v=0, outline_width=2)
         vf = (f"subtitles={escape_filter_path(srt)}"
               f":force_style='{smoke_style.force_style(320, 240)}'")
-        r = _run(["ffmpeg", "-y", "-i", str(black), "-vf", vf,
+        r = _run([ffmpeg_bin(), "-y", "-i", str(black), "-vf", vf,
                   "-c:v", "libx264", "-preset", "ultrafast",
                   "-pix_fmt", "yuv420p", str(out)])
         if r.returncode != 0:
             return False, 0.0, r.stderr[-200:]
         err = _libass_error_line(r.stderr)
-        m = _run(["ffmpeg", "-i", str(out),
+        m = _run([ffmpeg_bin(), "-i", str(out),
                   "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG",
                   "-f", "null", "-"])
         yavgs = [float(x) for x in
@@ -204,7 +205,7 @@ def burn(video: Path, srt: Path, out: Path, style: BurnStyle, crf: int = 20,
     duration = info.container_duration
     vf = (f"subtitles={escape_filter_path(srt.resolve())}"
           f":force_style='{style.force_style(info.width, info.height)}'")
-    cmd = ["ffmpeg", "-y", "-nostats", "-loglevel", "error",
+    cmd = [ffmpeg_bin(), "-y", "-nostats", "-loglevel", "error",
            "-progress", "pipe:1", "-i", str(video),
            "-vf", vf, "-c:v", "libx264", "-crf", str(crf),
            "-preset", "medium", "-c:a", "aac", str(out)]
