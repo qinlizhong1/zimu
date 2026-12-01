@@ -115,3 +115,17 @@ def test_save_creates_missing_parent_dirs(qapp, tmp_path):
     back = load_config(nested)
     assert back.workflow["segment_min"] == 20
     assert back.workflow["segment_max"] == 40
+
+
+def test_review_checkbox_roundtrip(qapp, tmp_path):
+    dlg = _dialog(qapp, tmp_path, workflow={"deepseek_review": False})
+    assert dlg.wf_review.isChecked() is False
+    dlg.wf_review.setChecked(True)
+    dlg._save()
+    saved = json.loads((tmp_path / "user.json").read_text(encoding="utf-8"))
+    assert saved["workflow"]["deepseek_review"] is True
+
+
+def test_review_checkbox_default_on(qapp, tmp_path):
+    dlg = _dialog(qapp, tmp_path)
+    assert dlg.wf_review.isChecked() is True

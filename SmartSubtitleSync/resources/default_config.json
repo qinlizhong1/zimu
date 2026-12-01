@@ -31,6 +31,7 @@
     "tts_speed_up_limit": 1.53,
     "segment_min": 15,
     "segment_max": 35,
+    "deepseek_review": true,
     "embed_forced_alignment": true,
     "publish_materials": true
   },

@@ -527,3 +527,17 @@ def test_stderr_markers_drive_progress(tmp_path, monkeypatch):
     monkeypatch.setenv("TRANSFER_VENV_PYTHON", "/usr/bin/python3")
     run_step1("https://x", _mk_task(tmp_path), progress=seen.append)
     assert pytest.approx(1 / 6) in seen
+
+
+def test_run_step1_review_off_passes_no_review_flag(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    run_step1("https://x", _mk_task(tmp_path), deepseek_review=False)
+    assert "--no-review" in " ".join(captured["cmd"])
+
+
+def test_run_step1_review_on_omits_flag(tmp_path, monkeypatch):
+    captured = {}
+    _ok_popen(monkeypatch, captured)
+    run_step1("https://x", _mk_task(tmp_path), deepseek_review=True)
+    assert "--no-review" not in " ".join(captured["cmd"])

@@ -107,6 +107,12 @@ def _build_dialog():
             wf_row.addWidget(self.wf_engine)
             wf_row.addWidget(QLabel("变速上限:"))
             wf_row.addWidget(self.wf_speed)
+            self.wf_review = QCheckBox("审校遍")
+            self.wf_review.setToolTip(
+                "两遍审校：翻译后全文稀疏修订（漏译/术语不一致/翻译腔），"
+                "每次翻译多一轮 API 调用")
+            self.wf_review.setChecked(cfg.workflow.get("deepseek_review", True))
+            wf_row.addWidget(self.wf_review)
             form.addRow("翻译工作流:", wf_row)
 
             seg_row = QHBoxLayout()
@@ -152,6 +158,7 @@ def _build_dialog():
             self.cfg.workflow.update({
                 "tts_engine": self.wf_engine.currentText(),
                 "tts_speed_up_limit": self.wf_speed.value(),
+                "deepseek_review": self.wf_review.isChecked(),
                 "segment_min": self.wf_seg_min.value(),
                 "segment_max": self.wf_seg_max.value()})
             self.cfg.output.update({

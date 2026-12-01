@@ -452,3 +452,40 @@ def test_coteditor_installed_check_no_gui_thread_wait(qapp, tmp_path, monkeypatc
     win._open_subtitles()
     assert opened and opened[0][0] == "open" and opened[0][1] == str(zh)
     assert "CotEditor" in win.log_view.toPlainText()  # 回退有提示
+
+
+def test_glossary_button_label(qapp, tmp_path):
+    win = make_window(tmp_path)
+    assert win.btn_glossary.text() == "术语表（翻译一致）"
+
+
+def test_glossary_creates_template_then_opens(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    import app.ui.workflow_window as ww
+    p = tmp_path / "glossary.yaml"
+    monkeypatch.setattr(WorkflowWindow, "_glossary_path",
+                        staticmethod(lambda: p))
+    win = make_window(tmp_path)
+    opened = []
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: True)
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1])
+    win._open_glossary()
+    assert p.exists()                                  # 缺文件时先落模板
+    assert "术语表" in p.read_text(encoding="utf-8")
+    assert opened and opened[0][-1] == str(p)
+
+
+def test_glossary_existing_file_not_overwritten(qapp, tmp_path, monkeypatch):
+    import subprocess as sp
+    import app.ui.workflow_window as ww
+    p = tmp_path / "glossary.yaml"
+    p.write_text('"custom": "自定义"\n', encoding="utf-8")
+    monkeypatch.setattr(WorkflowWindow, "_glossary_path",
+                        staticmethod(lambda: p))
+    win = make_window(tmp_path)
+    monkeypatch.setattr(ww, "_coteditor_installed", lambda: True)
+    monkeypatch.setattr(sp, "Popen",
+                        lambda cmd, **kw: (opened.append(cmd), _FakeProc(0))[1] if (opened := []) or True else None)
+    win._open_glossary()
+    assert p.read_text(encoding="utf-8") == '"custom": "自定义"\n'

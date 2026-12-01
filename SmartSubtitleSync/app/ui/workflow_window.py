@@ -150,10 +150,12 @@ class WorkflowWindow(QMainWindow):
         right = QFrame(objectName="toolsCard")
         right.setFrameShape(QFrame.StyledPanel)
         rv = QVBoxLayout(right)
-        rv.addWidget(QLabel("<b>任务工具</b><br>汇总 · 视频字幕 · 多音字配置"))
+        rv.addWidget(QLabel("<b>任务工具</b><br>汇总 · 字幕 · 术语表 · 多音字"))
         self.btn_polyphone = QPushButton("多音字配置（发音纠正）")
         self.btn_polyphone.setMinimumHeight(60)
         rv.addWidget(self.btn_polyphone)
+        self.btn_glossary = QPushButton("术语表（翻译一致）")
+        rv.addWidget(self.btn_glossary)
         self.btn_summary = QPushButton("汇总.txt")
         rv.addWidget(self.btn_summary)
         self.btn_subtitle = QPushButton("视频字幕")
@@ -170,6 +172,7 @@ class WorkflowWindow(QMainWindow):
         self.btn_step2.clicked.connect(lambda: self._launch_step(2))
         self.btn_step3.clicked.connect(lambda: self._launch_step(3))
         self.btn_polyphone.clicked.connect(self._open_polyphone)
+        self.btn_glossary.clicked.connect(self._open_glossary)
         self.btn_summary.clicked.connect(self._open_summary)
         self.btn_subtitle.clicked.connect(self._open_subtitles)
         self.cancel_btn.clicked.connect(self.cancel)
@@ -301,6 +304,25 @@ class WorkflowWindow(QMainWindow):
                 self, "配置文件不存在",
                 f"未找到 {path}\n请确认 video_translator 子树完整")
             return
+        self._open_in_coteditor(path)
+
+    @staticmethod
+    def _glossary_path() -> Path:
+        return Path("~/.video_translator/glossary.yaml").expanduser()
+
+    def _open_glossary(self):
+        """术语表编辑入口：缺文件时先落一份注释模板再打开。"""
+        path = self._glossary_path()
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                "# 视频翻译术语表（term → 统一译法）。\n"
+                "# 值 = 英文原样表示保留英文不翻译（讲师口播即说英文）。\n"
+                "# 遇到前后不一致的译法就加一行，下一次步骤①生效。\n"
+                "# 示例：\n"
+                '# "page table": "页表"\n'
+                '# "inode": "inode"\n',
+                encoding="utf-8")
         self._open_in_coteditor(path)
 
     def _open_summary(self):

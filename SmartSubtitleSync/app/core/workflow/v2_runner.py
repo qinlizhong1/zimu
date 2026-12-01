@@ -177,6 +177,7 @@ def _workflow_params(**overrides) -> dict:
         "tts_speed_up_limit": wf.get("tts_speed_up_limit", 1.53),
         "segment_min": wf.get("segment_min", 15),
         "segment_max": wf.get("segment_max", 35),
+        "deepseek_review": wf.get("deepseek_review", True),
     }
     defaults.update({k: v for k, v in overrides.items() if v is not None})
     return defaults
@@ -206,13 +207,15 @@ def run_step1(url_or_file, task_dir: Path, python: str | None = None,
     p = _workflow_params(**params)
     task_dir = Path(task_dir)
     task_dir.mkdir(parents=True, exist_ok=True)
-    _run_v2([str(url_or_file), "-o", str(task_dir),
-             "--subtitle-mode", "none",
-             "--tts-engine", str(p["tts_engine"]),
-             "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
-             "--segment-min", str(p["segment_min"]),
-             "--segment-max", str(p["segment_max"])],
-            V2_PACKAGE_DIR, cancel, on_line, progress)
+    args = [str(url_or_file), "-o", str(task_dir),
+            "--subtitle-mode", "none",
+            "--tts-engine", str(p["tts_engine"]),
+            "--tts-speed-up-limit", str(p["tts_speed_up_limit"]),
+            "--segment-min", str(p["segment_min"]),
+            "--segment-max", str(p["segment_max"])]
+    if not p["deepseek_review"]:
+        args.append("--no-review")
+    _run_v2(args, V2_PACKAGE_DIR, cancel, on_line, progress)
     video = _newest_zh_video(task_dir)
     if is_url:
         url_registry.record_url(url_or_file)  # 记录时机 B：成功后入册
