@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--segment-min", type=float, default=None, help="Min segment duration in seconds (default: 15)")
     parser.add_argument("--segment-max", type=float, default=None, help="Max segment duration in seconds (default: 35)")
     parser.add_argument("--compose-only", action="store_true", help="Skip to compose: merge existing SRT+audio into video")
+    parser.add_argument("--no-review", action="store_true", help="关闭两遍审校（engines.deepseek.review 默认开）")
     parser.add_argument("--srt", help="SRT subtitle file (for --compose-only)")
     parser.add_argument("--ui", action="store_true", help="Launch GUI (default)")
     return parser
@@ -89,15 +90,15 @@ def main_cli(args: argparse.Namespace) -> None:
         video_path = Path(args.video)
         if video_path.exists():
             print(f"Processing local file: {video_path}")
-            asyncio.run(_run_pipeline(video_path, settings, data_dir, source_url=str(video_path), tts_engine=args.tts_engine, subtitle_mode=args.subtitle_mode, tts_speed_up_limit=args.tts_speed_up_limit, remove_original_subs=args.remove_original_subs))
+            asyncio.run(_run_pipeline(video_path, settings, data_dir, source_url=str(video_path), tts_engine=args.tts_engine, subtitle_mode=args.subtitle_mode, tts_speed_up_limit=args.tts_speed_up_limit, remove_original_subs=args.remove_original_subs, video_title=video_path.stem, no_review=args.no_review))
         else:
             print(f"Downloading: {args.video}")
-            asyncio.run(_download_and_process(args.video, settings, data_dir, tts_engine=args.tts_engine, sub_mode=args.subtitle_mode, tts_speed_up_limit=args.tts_speed_up_limit, remove_original_subs=args.remove_original_subs))
+            asyncio.run(_download_and_process(args.video, settings, data_dir, tts_engine=args.tts_engine, sub_mode=args.subtitle_mode, tts_speed_up_limit=args.tts_speed_up_limit, remove_original_subs=args.remove_original_subs, no_review=args.no_review))
     else:
         print("No input specified. Foundation modules loaded successfully.")
 
 
-async def _download_and_process(url: str, settings, data_dir: Path, tts_engine: str | None = None, sub_mode: str = "burn", tts_speed_up_limit: float = 1.25, remove_original_subs: str | None = None) -> None:
+async def _download_and_process(url: str, settings, data_dir: Path, tts_engine: str | None = None, sub_mode: str = "burn", tts_speed_up_limit: float = 1.25, remove_original_subs: str | None = None, no_review: bool = False) -> None:
     from video_translator.services.download_service import download_video, detect_platform
 
     platform = detect_platform(url)
@@ -115,12 +116,12 @@ async def _download_and_process(url: str, settings, data_dir: Path, tts_engine: 
         print(f"  File: {result['path']}")
 
         # Run the full pipeline
-        await _run_pipeline(result["path"], settings, data_dir, source_url=url, tts_engine=tts_engine, subtitle_mode=sub_mode, tts_speed_up_limit=tts_speed_up_limit, remove_original_subs=remove_original_subs)
+        await _run_pipeline(result["path"], settings, data_dir, source_url=url, tts_engine=tts_engine, subtitle_mode=sub_mode, tts_speed_up_limit=tts_speed_up_limit, remove_original_subs=remove_original_subs, video_title=str(result.get("title") or ""), no_review=no_review)
     except Exception as e:
         print(f"\nDownload failed: {e}")
 
 
-async def _run_pipeline(video_path, settings, data_dir: Path, source_url: str = "", tts_engine: str | None = None, subtitle_mode: str = "burn", tts_speed_up_limit: float = 1.25, remove_original_subs: str | None = None) -> None:
+async def _run_pipeline(video_path, settings, data_dir: Path, source_url: str = "", tts_engine: str | None = None, subtitle_mode: str = "burn", tts_speed_up_limit: float = 1.25, remove_original_subs: str | None = None, video_title: str = "", no_review: bool = False) -> None:
     from video_translator.services.pipeline_runner import run_full_pipeline
 
     print(f"\n{'='*50}")
@@ -149,6 +150,11 @@ async def _run_pipeline(video_path, settings, data_dir: Path, source_url: str = 
             subtitle_mode=subtitle_mode or settings.subtitle.mode,
             remove_original_subs=remove_original_subs or settings.subtitle.remove_original_subs,
             tts_speed_up_limit=tts_speed_up_limit,
+            video_title=video_title,
+            # 组合逻辑：v2 yaml（engines.deepseek.review）为基线，--no-review 旗标可压过
+            deepseek_review=bool(settings.engines.deepseek.review) and not no_review,
+            translator_batch_size=settings.engines.deepseek.batch_size,
+            translator_semantic_gap=settings.engines.deepseek.semantic_gap,
         )
         print(f"\n{'='*50}")
         print(f"  ✓ Pipeline complete!")

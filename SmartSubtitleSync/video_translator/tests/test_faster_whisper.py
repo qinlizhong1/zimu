@@ -144,3 +144,15 @@ class TestFasterWhisperEngine:
             result = await engine.transcribe(Path("/tmp/empty.wav"))
 
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_transcribe_disables_condition_on_previous_text(self):
+        """重复幻觉上游根因：condition_on_previous_text 默认 True 必须显式关。"""
+        engine = FasterWhisperEngine()
+        mock_model = MagicMock()
+        mock_model.transcribe.return_value = (
+            [], MagicMock(language="en", language_probability=0.9))
+        with patch("faster_whisper.WhisperModel", return_value=mock_model):
+            await engine.transcribe(Path("/tmp/test.wav"))
+        kw = mock_model.transcribe.call_args.kwargs
+        assert kw["condition_on_previous_text"] is False

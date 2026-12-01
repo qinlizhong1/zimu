@@ -32,6 +32,9 @@ class DeepSeekConfig(BaseModel):
     model: str = "deepseek-chat"
     max_tokens: int = 100000
     temperature: float = 0.3
+    review: bool = True  # 两遍审校（翻译后全文稀疏修订）
+    batch_size: int = 20  # 每批翻译段数上限
+    semantic_gap: float | None = 1.5  # 语义分批停顿阈值（null=禁用）
 
 
 class CosyVoiceConfig(BaseModel):

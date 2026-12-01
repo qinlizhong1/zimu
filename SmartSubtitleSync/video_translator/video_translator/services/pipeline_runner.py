@@ -29,6 +29,10 @@ async def run_full_pipeline(
     segment_min: float = 15.0,
     segment_max: float = 35.0,
     source_url: str = "",
+    video_title: str = "",
+    deepseek_review: bool = True,
+    translator_batch_size: int = 20,
+    translator_semantic_gap: float | None = 1.5,
 ) -> Path:
     """Run the complete video translation pipeline.
 
@@ -77,13 +81,20 @@ async def run_full_pipeline(
 
     # ── Step 4: Translate ──
     logger.info(f"Step 4/6: Translating with DeepSeek...")
-    from video_translator.core.translator.deepseek import DeepSeekTranslator
+    from video_translator.core.translator.deepseek import (
+        DeepSeekTranslator, load_glossary,
+    )
+    glossary = load_glossary()
     translator = DeepSeekTranslator(
         api_key=deepseek_api_key,
         base_url=deepseek_base_url,
         max_tokens=deepseek_max_tokens,
+        review=deepseek_review,
+        batch_size=translator_batch_size,
+        semantic_gap=translator_semantic_gap,
     )
-    segments = await translator.translate_batch(segments)
+    segments = await translator.translate_batch(
+        segments, glossary=glossary, video_title=video_title)
     translated_count = sum(1 for s in segments if s.translated_text)
     logger.info(f"  → {translated_count}/{len(segments)} segments translated")
 
@@ -123,6 +134,8 @@ async def run_full_pipeline(
             "tts_adjusted": round(tts_adj_map.get(seg.index, 0), 2),
             "adj_ratio": round(tts_adj_map.get(seg.index, 0) / (seg.end - seg.start), 3) if seg.end > seg.start else 0,
             "char_count": len(seg.translated_text or ""),
+            "confidence": round(seg.confidence, 3),
+            "low_confidence": int(bool(seg.confidence) and seg.confidence < 0.4),
         })
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -133,14 +146,59 @@ async def run_full_pipeline(
 
     # ── Export summary text ──
     summary_path = output_dir / "汇总.txt"
-    _write_summary(summary_path, source_url, segments, tts_results)
+    _write_summary(summary_path, source_url, segments, tts_results,
+                   quality=_translation_quality(
+                       segments, getattr(translator, "stats", None),
+                       glossary_n=len(glossary)))
 
     logger.info(f"Done! Output: {final_video}")
     logger.info(f"Metadata: {meta_path}")
     return final_video
 
 
-def _write_summary(path: Path, source_url: str, segments, tts_results=None) -> None:
+_FLAVOR_WORDS = ("让我们", "然而", "此外", "本质上", "需要注意的是",
+                 "换句话说", "总而言之", "综上所述")
+_LOW_CONF = 0.4
+
+
+def _translation_quality(segments, translator_stats: dict | None = None,
+                         glossary_n: int = 0) -> dict:
+    """翻译质量度量：长度比异常 + AI味词频 + 低置信源段 + 闸门统计。"""
+    from video_translator.core.translator.deepseek import nonspace_len
+
+    stats = translator_stats or {}
+    anomalies = []
+    flavor: dict[str, int] = {}
+    low_conf = []
+    for seg in segments:
+        zh = nonspace_len(seg.translated_text or "")
+        en_words = len(seg.text.split())
+        if en_words >= 5 and (zh / en_words > 2.5 or zh / en_words < 0.4):
+            anomalies.append(seg.index)
+        tr = seg.translated_text or ""
+        for w in _FLAVOR_WORDS:
+            c = tr.count(w)
+            if c:
+                flavor[w] = flavor.get(w, 0) + c
+        if seg.confidence and seg.confidence < _LOW_CONF:
+            low_conf.append(seg.index)
+    return {
+        "glossary_terms": glossary_n,
+        "review_changed": stats.get("review_changed", 0),
+        "review_attempted": stats.get("review_attempted", False),
+        "review_error": stats.get("review_error", ""),
+        "ratio_anomalies": anomalies,
+        "flavor": flavor,
+        "low_confidence": low_conf,
+        "glossary_fixed": stats.get("glossary_fixed", 0),
+        "glossary_violations": stats.get("glossary_violations", []),
+        "number_flags": stats.get("number_flags", []),
+        "tm_reused": stats.get("tm_reused", 0),
+    }
+
+
+def _write_summary(path: Path, source_url: str, segments, tts_results=None,
+                   quality: dict | None = None) -> None:
     """Write summary file with URL, timing table, Chinese text, and English text."""
     parts = []
     # Section 1: Video source — clean shell escape characters
@@ -175,6 +233,43 @@ def _write_summary(path: Path, source_url: str, segments, tts_results=None) -> N
             f"{seg.index+1:4d}  {slot:8.2f}  {tts:8.2f}  {ratio:6.2f}      {adj:8.2f}  {adj_ratio:8.2f}  {status:<10s}  {flag}"
         )
     parts.append("")
+
+    if quality:
+        def _ids(xs):
+            xs = xs or []
+            if not xs:
+                return "（无）"
+            shown = ",".join(str(i) for i in xs[:20])
+            return f"（段 {shown}{'…' if len(xs) > 20 else ''}）"
+
+        if quality.get("review_error"):
+            review_txt = f"审校失败（保留原译: {quality['review_error']}）"
+        elif quality.get("review_attempted"):
+            review_txt = f"审校修订 {quality.get('review_changed', 0)} 段"
+        else:
+            review_txt = "审校未开"
+        flavor = quality.get("flavor") or {}
+        flavor_n = sum(flavor.values())
+        flavor_txt = ""
+        if flavor_n:
+            top = sorted(flavor.items(), key=lambda kv: -kv[1])[:3]
+            flavor_txt = "（" + "，".join(f"{w}{n}" for w, n in top) + "）"
+        parts.append(
+            f"翻译质量: 术语表 {quality.get('glossary_terms', 0)} 条 | "
+            f"术语修正 {quality.get('glossary_fixed', 0)} | "
+            f"{review_txt} | "
+            f"翻译记忆 {quality.get('tm_reused', 0)} | "
+            f"语域残留 {flavor_n} 处{flavor_txt} | "
+            f"低置信源段 {len(quality.get('low_confidence', []))} 段"
+            f"{_ids(quality.get('low_confidence'))} | "
+            f"术语违例 {len(quality.get('glossary_violations', []))} 段"
+            f"{_ids([i for i, _ in quality.get('glossary_violations', [])])} | "
+            f"数字疑点 {len(quality.get('number_flags', []))} 段"
+            f"{_ids([i for i, _ in quality.get('number_flags', [])])} | "
+            f"长度比异常 {len(quality.get('ratio_anomalies', []))} 段"
+            f"{_ids(quality.get('ratio_anomalies'))}"
+        )
+        parts.append("")
 
     # Section 3: All Chinese translations
     zh_lines = [seg.translated_text or "" for seg in segments]

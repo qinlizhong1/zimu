@@ -53,6 +53,7 @@ class FasterWhisperEngine(ASREngine):
             language=language,
             beam_size=5,
             vad_filter=True,
+            condition_on_previous_text=False,  # 重复幻觉上游根因（8036 类）
         )
 
         logger.info(f"Detected language: {info.language} "
